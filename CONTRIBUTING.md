@@ -101,13 +101,14 @@ npm run lint && npm test && npm run build
 
 Releases are triggered by creating a GitHub Release:
 
-1. Update `version` in `package.json`
-2. Commit and push to `main`
-3. Create a GitHub Release (tag format: `v1.5.3`)
+1. Update `version` in `package.json` and `package-lock.json`, and run `npm run build` to regenerate `src/version.ts`
+2. Add a `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md` (`node scripts/check-changelog.mjs` checks it)
+3. Commit and push to `main`
+4. Create a GitHub Release (tag format: `v1.5.3`)
 
 The release workflow (`.github/workflows/release.yml`):
 
-1. Validates (lint, type check, test, build)
+1. Validates (CHANGELOG entry, lint, type check, test, build)
 2. Checks if the version already exists on npm
 3. Publishes to npm with `--provenance` (trusted publishing)
 
