@@ -381,6 +381,21 @@ const outputDecision = await guard.scan(
 // await guard.scan(messages, 'input', 'gpt-5-nano');
 ```
 
+### Scanning in bulk
+
+`scanMany()` takes any iterable or async iterable of strings or message arrays, and returns one result per item, in input order:
+
+```typescript
+const results = await guard.scanMany(documents, { concurrency: 8 });
+
+for (const { index, decision, error } of results) {
+  if (error) console.error(index, 'not scanned:', error.message);
+  else if (decision?.blocked) console.log(index, decision.threatType);
+}
+```
+
+Each item is one scan, billed as such. The source is read as scans free up, with at most `concurrency` (1 to 16, default 4) in flight. One failure never loses the others, and `failOpen` does not apply: an item that could not be scanned has an `error`, never an allow. A rate limit is waited out (up to 60 seconds, at most 3 times per item); a timeout or a 5xx is not retried, because the scan may already have been billed. A refusal every other item would meet (a 401, `scope_denied`, a spent quota) stops the run, and each item not yet sent gets that same error.
+
 ## Retry Logic
 
 Both the proxy client (`PromptGuard`) and the Guard client (`GuardClient`) support configurable retry behavior for transient failures:

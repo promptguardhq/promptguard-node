@@ -49,6 +49,9 @@ import type {
   RedTeamSummary,
   RedTeamTestResult,
   SampleSource,
+  ScanManyInput,
+  ScanManyItem,
+  ScanManyOptions,
   SecurityEvent,
   SecurityScanResult,
   SkippedMatch,
@@ -184,6 +187,14 @@ async function forAgents(messages: GuardMessage[]): Promise<void> {
   }
 
   await pg.api("GET", "/overlays/active")
+
+  const items: ScanManyInput[] = ["a document", messages]
+  const bulk: ScanManyOptions = { concurrency: 8 }
+  const results: ScanManyItem[] = await guard.scanMany(items, bulk)
+  for (const { index, decision, error } of results) {
+    if (error) console.error(index, "not scanned:", error.message)
+    else if (decision?.blocked) console.log(index, decision.threatType)
+  }
 
   const decision = await guard.scan(messages)
   if (decision.allowed && (decision.unscanned.length || decision.unavailable.length)) {

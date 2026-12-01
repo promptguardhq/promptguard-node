@@ -15,6 +15,11 @@ survives three releases is a changelog nobody is maintaining.
 
 ### Added
 
+- **Scan in bulk: `GuardClient.scanMany(items, { concurrency })`.** Takes an
+  iterable or async iterable of strings or message arrays and resolves to
+  `{ index, decision?, error? }` per item, in input order. One failure never
+  loses the others and is never an allow; a refusal every item would meet
+  stops the run; only a rate limit is retried, because each scan is billed.
 - **A decision says what was not scanned.** `GuardDecision` carries
   `unscanned`, `unavailable`, `skipped`, `reason`, `flagged`, `basis`,
   `detectorsAgreeing`, `billedTokens` and `entitlement` when the Guard API

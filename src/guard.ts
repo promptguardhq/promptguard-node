@@ -19,11 +19,14 @@ import {
 } from "./error-body"
 import { resolveCredentials } from "./resolve"
 import {
+  clampRetryAfterMs,
   computeRetryDelayMs,
   isRetryableNetworkError,
   isRetryableResponse,
+  NON_RETRYABLE_ERROR_CODES,
   parseRetryAfterMs,
 } from "./retry"
+import { type BulkResult, MAX_CONCURRENCY, scanAll } from "./scan-many"
 import { SDK_VERSION } from "./version"
 
 // ---------------------------------------------------------------------------
@@ -100,6 +103,18 @@ export interface ScanOptions {
   model?: string
   context?: GuardContext
 }
+
+/** One item for {@link GuardClient.scanMany}: a string is one message. */
+export type ScanManyInput = string | GuardMessage[]
+
+/** Options for {@link GuardClient.scanMany}; the scan options apply to every item. */
+export interface ScanManyOptions extends ScanOptions {
+  /** Scans in flight at once, 1 to 16. Default: 4. */
+  concurrency?: number
+}
+
+/** One item's outcome: exactly one of `decision` and `error` is set. */
+export type ScanManyItem = BulkResult<GuardDecision>
 
 export interface ThreatDetail {
   type: string
@@ -384,6 +399,33 @@ export class PromptGuardBlockedError extends Error {
 // GuardClient
 // ---------------------------------------------------------------------------
 
+/** Most times {@link GuardClient.scanMany} waits out a rate limit for one item. */
+const MAX_BULK_RETRIES = 3
+
+/** Whether an error would meet every other item of a bulk scan too. */
+function stopsBulkScan(error: Error): boolean {
+  if (!(error instanceof GuardApiError)) return false
+  const { statusCode, code } = error
+  if (statusCode === 401) return true
+  if (statusCode === 403) return code === "scope_denied"
+  return code !== undefined && NON_RETRYABLE_ERROR_CODES.has(code)
+}
+
+function serializeScan(
+  messages: GuardMessage[],
+  direction: "input" | "output",
+  model?: string,
+  context?: GuardContext,
+): string {
+  const payload: GuardRequestBody = { messages, direction }
+  if (model) payload.model = model
+  // Normalize camelCase context (and deprecated snake_case aliases) into the
+  // snake_case wire shape, the wire format stays snake_case regardless of
+  // which field names the caller used.
+  if (context) payload.context = serializeGuardContext(context)
+  return JSON.stringify(payload)
+}
+
 export interface GuardClientConfig {
   /** Default: `PROMPTGUARD_API_KEY`. One of the two is required. */
   apiKey?: string
@@ -466,20 +508,70 @@ export class GuardClient {
       direction = directionOrOptions
     }
 
-    const payload: GuardRequestBody = { messages, direction }
-    if (model) payload.model = model
-    // Normalize camelCase context (and deprecated snake_case aliases) into the
-    // snake_case wire shape, the wire format stays snake_case regardless of
-    // which field names the caller used.
-    if (context) payload.context = serializeGuardContext(context)
-    const serialized = JSON.stringify(payload)
+    return this.send(serializeScan(messages, direction, model, context))
+  }
+
+  /**
+   * Scan many items, each a string or a message array, and return one result
+   * per item in input order. Each item is one scan, billed as such.
+   *
+   * - `items` may be any iterable or async iterable. It is read as scans free
+   *   up, so a large source is never held in memory, and at most `concurrency`
+   *   scans (1 to 16, default 4) are in flight.
+   * - One failure never loses the others: it is that item's `error`, never an
+   *   allow. `failOpen` does not apply. A source that throws part way is the
+   *   `error` of the last result.
+   * - A refusal every other item would meet (a 401, a `scope_denied`, or a
+   *   refusal no retry can fix, such as a spent quota) stops the run. The rest
+   *   of the source is still read, and each item in it gets that same error.
+   * - A rate limit is waited out for as long as the server says, up to 60
+   *   seconds, at most 3 times per item (fewer when the client's `maxRetries`
+   *   is lower). Nothing else is retried: a timeout or a 5xx may already have
+   *   been billed.
+   *
+   * @throws {RangeError} when `concurrency` is not an integer from 1 to 16.
+   */
+  async scanMany(
+    items: Iterable<ScanManyInput> | AsyncIterable<ScanManyInput>,
+    options: ScanManyOptions = {},
+  ): Promise<ScanManyItem[]> {
+    const { concurrency = 4, direction = "input", model, context } = options
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_CONCURRENCY) {
+      throw new RangeError(`concurrency must be an integer from 1 to ${MAX_CONCURRENCY}`)
+    }
+    if (typeof items === "string") {
+      throw new TypeError("items must be a list: one string would be scanned by the character")
+    }
+    return scanAll(
+      items,
+      concurrency,
+      async (item, stopped) => {
+        if (typeof item !== "string" && !Array.isArray(item)) {
+          throw new TypeError("each item must be a string or an array of messages")
+        }
+        const messages =
+          typeof item === "string"
+            ? [{ role: direction === "output" ? "assistant" : "user", content: item }]
+            : item
+        return this.send(serializeScan(messages, direction, model, context), stopped)
+      },
+      stopsBulkScan,
+    )
+  }
+
+  /**
+   * One scan, retried. With `bulk` (aborted once the run has stopped) only a
+   * rate limit is retried, as {@link scanMany} says.
+   */
+  private async send(serialized: string, bulk?: AbortSignal): Promise<GuardDecision> {
+    const maxRetries = bulk ? Math.min(this.maxRetries, MAX_BULK_RETRIES) : this.maxRetries
 
     // Retry only transient failures (network errors, 429/5xx). Every terminal
     // outcome is still surfaced as a GuardApiError so the caller's `failOpen`
     // policy governs, retries never turn a would-be error into an allow, and
     // a block/redact decision (a successful 2xx) is never retried. This
     // preserves the exact enforcement semantics of the no-retry path.
-    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       let resp: Response
       try {
         resp = await fetch(this.guardUrl, {
@@ -493,7 +585,7 @@ export class GuardClient {
       } catch (err) {
         // Deterministic pre-flight failures can never succeed on retry;
         // only retry genuine transient network dispatch failures.
-        if (isRetryableNetworkError(err) && attempt < this.maxRetries) {
+        if (!bulk && isRetryableNetworkError(err) && attempt < maxRetries) {
           await this.sleep(computeRetryDelayMs(this.retryDelay, attempt))
           continue
         }
@@ -513,10 +605,17 @@ export class GuardClient {
             code: UNEXPECTED_REDIRECT,
           })
         }
-        if (attempt < this.maxRetries && isRetryableResponse(resp.status, info.code)) {
-          const retryAfterMs = parseRetryAfterMs(resp.headers?.get?.("retry-after"))
-          await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs))
-          continue
+        if (
+          attempt < maxRetries &&
+          (!bulk || resp.status === 429) &&
+          isRetryableResponse(resp.status, info.code)
+        ) {
+          const retryAfterMs = bulk
+            ? clampRetryAfterMs(info.retryAfter)
+            : parseRetryAfterMs(resp.headers?.get?.("retry-after"))
+          await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs), bulk)
+          // A run that stopped during the wait sends nothing more.
+          if (!bulk?.aborted) continue
         }
         throw new GuardApiError(
           `Guard API returned ${resp.status}: ${text.slice(0, 200)}`,
@@ -533,7 +632,7 @@ export class GuardClient {
       try {
         body = (await resp.json()) as GuardResponseBody
       } catch {
-        if (attempt < this.maxRetries) {
+        if (!bulk && attempt < maxRetries) {
           await this.sleep(computeRetryDelayMs(this.retryDelay, attempt))
           continue
         }
@@ -549,7 +648,17 @@ export class GuardClient {
     throw new GuardApiError("Guard API unreachable after retries")
   }
 
-  private sleep(ms: number): Promise<void> {
-    return new Promise((r) => setTimeout(r, ms))
+  /** Wait, or less when `until` aborts. */
+  private sleep(ms: number, until?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (until?.aborted) return resolve()
+      const done = () => {
+        clearTimeout(timer)
+        until?.removeEventListener("abort", done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      until?.addEventListener("abort", done)
+    })
   }
 }

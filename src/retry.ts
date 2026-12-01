@@ -68,6 +68,11 @@ export function parseRetryAfterMs(header: string | null | undefined): number | n
   return null
 }
 
+/** A server's wait in seconds as a delay in ms, clamped; `null` when it gave none. */
+export function clampRetryAfterMs(seconds: number | undefined): number | null {
+  return seconds === undefined ? null : Math.min(seconds * 1000, MAX_RETRY_AFTER_MS)
+}
+
 /**
  * Errno codes for transient network dispatch failures that are safe to retry.
  */
