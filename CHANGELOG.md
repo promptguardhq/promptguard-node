@@ -33,6 +33,11 @@ survives three releases is a changelog nobody is maintaining.
   host. A `204` resolves to `undefined`. The client sends no idempotency key
   of its own, and repeats a POST or PATCH only after a 429 unless you pass
   one. (The Python SDK calls this `request`; here that name is the proxy call.)
+- **Read your projects, guardrails, usage, events, alerts and audit trail:**
+  `client.projects.list()` / `.get(id)`, `client.guardrails.get(projectId)`,
+  `client.usage.stats()`, and `client.events`, `client.alerts` and
+  `client.auditEvents` with `.list(filters)` and `.iter(filters)`, which
+  follows the cursor. The last three need a SIEM export key.
 
 ### Fixed
 

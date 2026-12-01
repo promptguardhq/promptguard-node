@@ -13,6 +13,7 @@ import {
   webUrl,
 } from "./error-body"
 import { DEFAULT_BASE_URL, resolveCredentials } from "./resolve"
+import { Alerts, AuditEvents, Events, Guardrails, Projects, Usage } from "./resources"
 import {
   computeRetryDelayMs,
   isRetryableNetworkError,
@@ -435,6 +436,18 @@ export class PromptGuard {
   security: Security
   agent: Agent
   redteam: RedTeam
+  /** Projects. Management calls go to {@link PromptGuard.apiRoot}. */
+  readonly projects: Projects
+  /** A project's guardrail configuration. */
+  readonly guardrails: Guardrails
+  /** Usage against the plan. */
+  readonly usage: Usage
+  /** Security events. Needs a SIEM export key. */
+  readonly events: Events
+  /** Alerts. Needs a SIEM export key. */
+  readonly alerts: Alerts
+  /** The audit trail. Needs a SIEM export key. */
+  readonly auditEvents: AuditEvents
 
   constructor(config: PromptGuardConfig) {
     const { apiKey, baseUrl } = resolveCredentials(config.apiKey, config.baseUrl, PROXY_BASE_URL)
@@ -453,6 +466,12 @@ export class PromptGuard {
     this.security = new Security(this)
     this.agent = new Agent(this)
     this.redteam = new RedTeam(this)
+    this.projects = new Projects(this)
+    this.guardrails = new Guardrails(this)
+    this.usage = new Usage(this)
+    this.events = new Events(this)
+    this.alerts = new Alerts(this)
+    this.auditEvents = new AuditEvents(this)
   }
 
   /**

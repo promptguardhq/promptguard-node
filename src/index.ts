@@ -78,6 +78,16 @@ export { PromptGuardCallbackHandler } from "./integrations/langchain"
 export { promptGuardMiddleware, promptguard } from "./integrations/vercel-ai"
 // Logging controls
 export { getLogLevel, type LogLevel, setLogLevel } from "./logger"
+// Management resources
+export type {
+  AuditEvent,
+  ExportFilters,
+  ExportPage,
+  GuardrailsConfig,
+  Project,
+  SecurityEvent,
+  UsageStats,
+} from "./resources"
 // Integration self-check
 export {
   type CheckStatus,
