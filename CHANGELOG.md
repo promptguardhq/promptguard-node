@@ -15,10 +15,75 @@ survives three releases is a changelog nobody is maintaining.
 
 ### Added
 
-- **`pg.apiKeys`**: list, create and delete API keys in the organization your
-  key acts in, with a key that holds `keys:read` or `keys:write`. `create` names
-  its scopes, and is never retried: a create whose answer was lost may have made
-  a key nobody holds.
+- **`client.apiKeys`**: list, create and delete API keys in the organization
+  your key acts in, with a key that holds `keys:read` or `keys:write`. `create`
+  names its scopes, and is not repeated after a failure that may have made a key.
+- **Writes a person must approve.** When the API refuses a risky write by a key
+  marked for an agent (`approval_required`), `PromptGuardError` carries
+  `approvalId`, `approvalUrl` and `expiresAt`. `client.approvals.wait(id)` waits
+  for the decision (`.get` and `.cancel` too), and `client.api()`,
+  `projects.create` / `delete`, `guardrails.update` and `overlays.apply` take
+  `approvalId` to send the approved write. Nothing is approved or sent again
+  for you, and neither `approval_required` nor `approval_invalid` is retried.
+- **Scan in bulk: `GuardClient.scanMany(items, { concurrency })`.** Takes an
+  iterable or async iterable of strings or message arrays and resolves to
+  `{ index, decision?, error? }` per item, in input order. One failure never
+  loses the others and is never an allow; a refusal every item would meet
+  stops the run; only a rate limit is retried, because each scan is billed.
+- **A decision says what was not scanned.** `GuardDecision` carries
+  `unscanned`, `unavailable`, `skipped`, `reason`, `flagged`, `basis`,
+  `detectorsAgreeing`, `billedTokens` and `entitlement` when the Guard API
+  sends them, and `raw`, the response as sent. An `allow` with a non-empty
+  `unscanned` is not a clean bill: those parts were never read.
+- **Errors carry what the API said.** `PromptGuardError` and `GuardApiError`
+  have `docUrl`, `details`, `param` (the field at fault), `requestId`,
+  `retryAfter` in seconds, `resetsAt`, `reactivateUrl`, `onDemandUrl` and
+  `body`; `GuardApiError` also has `code` and `type`. A refusal that carries
+  its code at the top level of the body (`overlay_loosens_core_detectors`) is
+  no longer reported as `unknown`.
+- **`client.api(method, path, { json, query, idempotencyKey })` reaches any
+  `/api/v1` path** on the API root beside the proxy URL (`client.apiRoot`),
+  with the client's key, retries and typed errors. Absolute URLs, paths that
+  leave `/api/v1` and redirects are refused, so the key never goes to another
+  host. A `204` resolves to `undefined`. The client sends no idempotency key
+  of its own, and repeats a POST or PATCH only after a 429 unless you pass
+  one. (The Python SDK calls this `request`; here that name is the proxy call.)
+- **Read your projects, guardrails, usage, events, alerts and audit trail:**
+  `client.projects.list()` / `.get(id)`, `client.guardrails.get(projectId)`,
+  `client.usage.stats()`, and `client.events`, `client.alerts` and
+  `client.auditEvents` with `.list(filters)` and `.iter(filters)`, which
+  follows the cursor. The last three need a SIEM export key.
+- **Change them:** `client.projects.create()` / `.delete(id)`,
+  `client.guardrails.update(projectId, config)`, `client.overlays.preview()` /
+  `.apply()`, and `client.mcp.scanManifest()`. A create or an apply is not
+  repeated after a failure that may have carried it out.
+- **`new PromptGuard()` and `new GuardClient()` need no argument** when
+  `PROMPTGUARD_API_KEY` is set. `GuardClient` now reads it, and
+  `PROMPTGUARD_BASE_URL`, like the rest of the SDK, and refuses to start with
+  `missing_api_key` when it has no key.
+
+### Fixed
+
+- **A spent quota is reported at once instead of after about three minutes.**
+  The SDK retried every 429, sleeping up to 60 seconds before each of three
+  retries when the refusal carried a long `Retry-After`. It now reads the
+  error's code first and never retries `monthly_quota_exceeded`,
+  `spending_limit_exceeded`, `api_key_request_cap_exceeded`,
+  `subscription_inactive`, `upstream_spend_cap_reached` or `bot_detected`, in
+  the `PromptGuard` client, `GuardClient`, the framework integrations and
+  auto-instrumentation.
+- **`request()` resolves to `undefined` on a `204`** instead of retrying the
+  empty body and throwing `invalid_response_body`.
+
+### Security
+
+- **The API key is no longer sent along a redirect.** `PromptGuard.request()`
+  (and everything over it) and `GuardClient` (so `init()` and the framework
+  integrations too) followed redirects, and `fetch` carried `X-API-Key` to the
+  host a redirect named. A redirect is now an error with the code
+  `unexpected_redirect`. If your base URL redirects (an `http://` address that
+  moves to `https://`, say), set it to the final address: until you do, scans
+  fail, and with `failOpen: true` calls go on unscanned with a warning.
 
 ## [2.6.1] - 2026-11-16
 

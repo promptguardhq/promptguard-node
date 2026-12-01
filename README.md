@@ -381,6 +381,21 @@ const outputDecision = await guard.scan(
 // await guard.scan(messages, 'input', 'gpt-5-nano');
 ```
 
+### Scanning in bulk
+
+`scanMany()` takes any iterable or async iterable of strings or message arrays, and returns one result per item, in input order:
+
+```typescript
+const results = await guard.scanMany(documents, { concurrency: 8 });
+
+for (const { index, decision, error } of results) {
+  if (error) console.error(index, 'not scanned:', error.message);
+  else if (decision?.blocked) console.log(index, decision.threatType);
+}
+```
+
+Each item is one scan, billed as such. The source is read as scans free up, with at most `concurrency` (1 to 16, default 4) in flight. One failure never loses the others, and `failOpen` does not apply: an item that could not be scanned has an `error`, never an allow. A rate limit is waited out (up to 60 seconds, at most 3 times per item); a timeout or a 5xx is not retried, because the scan may already have been billed. A refusal every other item would meet (a 401, `scope_denied`, a spent quota) stops the run, and each item not yet sent gets that same error.
+
 ## Retry Logic
 
 Both the proxy client (`PromptGuard`) and the Guard client (`GuardClient`) support configurable retry behavior for transient failures:
@@ -407,11 +422,11 @@ Because auto-instrumentation (`init()`) and the framework integrations all scan 
 init({ apiKey: 'pg_live_xxx', maxRetries: 3, retryDelay: 500 });
 ```
 
-Retries use exponential backoff starting from `retryDelay`, with jitter so concurrent clients don't retry in lockstep. A server-provided `Retry-After` header is honored but clamped to 60 seconds. Only transient errors (network timeouts, 429/5xx responses) are retried; client errors (4xx) fail immediately.
+Retries use exponential backoff starting from `retryDelay`, with jitter so concurrent clients don't retry in lockstep. A server-provided `Retry-After` header is honored but clamped to 60 seconds. Only transient errors (network timeouts, 429/5xx responses) are retried; client errors (4xx) fail immediately, and so does a refusal no retry can fix, whatever its status: `monthly_quota_exceeded`, `spending_limit_exceeded`, `api_key_request_cap_exceeded`, `subscription_inactive`, `upstream_spend_cap_reached` and `bot_detected`.
 
 > **Enforcement is unchanged by retries.** Retrying only affects *transient* Guard failures (network errors, 429/5xx). A real `block` / `redact` decision is terminal and is never retried, and once retries are exhausted a `GuardApiError` is raised so your existing `failOpen` policy governs, exactly as it would with `maxRetries: 0`. Retries never turn a would-be error into an allow.
 
-> **Idempotency caveat:** all requests, including `POST`s, are retried on transient failure. If a request reached the server but the response was lost, the retry re-submits it. Chat/completion/scan calls are safe to re-submit, but each attempt may bill separately; set `maxRetries: 0` if you need strict at-most-once semantics.
+> **Idempotency caveat:** all requests, including `POST`s, are retried on transient failure. If a request reached the server but the response was lost, the retry re-submits it. Chat/completion/scan calls are safe to re-submit, but each attempt may bill separately; set `maxRetries: 0` if you need strict at-most-once semantics. Management calls (`client.api()` and the resources over it) are stricter: a `POST` or `PATCH` is repeated only after a 429, which refused it, unless you pass an `idempotencyKey`.
 
 ## AI Agent Security
 
@@ -456,11 +471,91 @@ console.log(custom.decision, custom.reason);
 Requires an API key with the `proxy` scope (an unrestricted key also works).
 Device/scan-only credentials cannot reach these endpoints.
 
+## For agents
+
+Everything an agent needs to operate PromptGuard is on the client, so it never has to leave for the dashboard or a raw HTTP call. With `PROMPTGUARD_API_KEY` set, no argument is needed:
+
+```typescript
+import { PromptGuard } from 'promptguard-sdk';
+
+const pg = new PromptGuard();
+
+const [project] = await pg.projects.list();
+const usage = await pg.usage.stats();
+console.log(project.name, usage.creditRemainingUsd);
+
+// Change policy: read the whole configuration, change it, send it back.
+const { guardrails } = await pg.guardrails.get(project.id);
+guardrails.pii_detection = { ...guardrails.pii_detection, mode: 'redact' };
+await pg.guardrails.update(project.id, guardrails);
+```
+
+| Call | Key scope |
+|------|-----------|
+| `projects.list()`, `projects.get(id)` | `projects:read` |
+| `projects.create({ name })`, `projects.delete(id)` | `projects:write` |
+| `guardrails.get(projectId)` | `policies:read` |
+| `guardrails.update(projectId, config)` | `policies:write` |
+| `overlays.preview({ delta, sample })`, `overlays.apply({ name, delta })` | `policies:write` |
+| `usage.stats()` | `usage:read` |
+| `mcp.scanManifest({ tools, pin })` | `scan:write` |
+| `events`, `alerts`: `.list(filters)`, `.iter(filters)` | a [SIEM export key](https://docs.promptguard.co/integrations/siem-export#pull-with-an-export-key) |
+| `auditEvents`: `.list(filters)`, `.iter(filters)` | a SIEM export key, on a plan with the audit log |
+
+A key made with the dashboard's defaults holds `scan` and `proxy` only; the rest answer `403 scope_denied` and name the scope to add. Guardrail configurations, overlay deltas and MCP tool lists keep the API's snake_case, so you can store one and send it back unchanged.
+
+An export key can call nothing else, so give it a client of its own. `.iter()` follows the cursor; to poll, page with `.list()` and store `nextCursor`:
+
+```typescript
+const siem = new PromptGuard({ apiKey: process.env.PROMPTGUARD_EXPORT_KEY });
+
+for await (const event of siem.events.iter({ since: new Date('2026-11-30') })) {
+  console.log(event.timestamp, event.decision, event.threatType, event.dashboardUrl);
+}
+```
+
+**Any other endpoint:** `client.api(method, path, { json, query, idempotencyKey })` calls any `/api/v1` path in the [API reference](https://docs.promptguard.co/api-reference/introduction) with the same key, retries and errors. It refuses an absolute URL, a path that leaves `/api/v1`, and a redirect, so the key only goes to the host you configured. A `204` resolves to `undefined`. (`client.request()` is the proxy call; the Python SDK's `request` is this one.)
+
+```typescript
+const active = await pg.api('GET', '/overlays/active');
+```
+
+The client never sends an `Idempotency-Key` unless you pass `idempotencyKey`. A replay needs the same API key and the identical request (method, path and body): reuse the key only to repeat exactly the call it was first sent with.
+
+**When a person must approve:** a risky write (deleting a project, loosening a guardrail) by a key marked for an agent is refused with `approval_required`. Show `approvalUrl` to your user, wait, and send the same call again with `approvalId`:
+
+```typescript
+import { PromptGuardError } from 'promptguard-sdk';
+
+try {
+  await pg.projects.delete(project.id);
+} catch (error) {
+  if (!(error instanceof PromptGuardError) || !error.approvalId) throw error;
+  console.log('Please approve:', error.approvalUrl);
+  const approval = await pg.approvals.wait(error.approvalId);
+  if (approval.status !== 'approved') throw error;
+  await pg.projects.delete(project.id, { approvalId: approval.id });
+}
+```
+
+An approval covers that exact request, once; a changed or second use is refused with `approval_invalid`. `wait()` only reads: it never approves and never resends. It resolves with whatever was decided, and rejects with `approval_wait_timeout` (after `timeoutMs`, 30 minutes by default) or `approval_wait_aborted` (your `signal`). `approvals.cancel(id)` withdraws the request. `api()`, `projects.create` / `delete`, `guardrails.update` and `overlays.apply` take `approvalId`.
+
+**Was everything scanned?** An `allow` is not always a clean bill. Check what a decision says it did not read:
+
+```typescript
+const decision = await guard.scan(messages);
+if (decision.allowed && (decision.unscanned.length || decision.unavailable.length)) {
+  console.warn('Allowed, but not fully scanned', decision.unscanned, decision.unavailable);
+}
+```
+
+**When a call fails**, branch on `error.code`; `message` is for people. See [Error Handling](#error-handling) for the rest of what an error carries.
+
 ## Configuration
 
 | Option | Environment Variable | Default | Description |
 |--------|---------------------|---------|-------------|
-| `apiKey` | `PROMPTGUARD_API_KEY` | - | PromptGuard API key (required) |
+| `apiKey` | `PROMPTGUARD_API_KEY` | - | PromptGuard API key (one of the two is required) |
 | `baseUrl` | `PROMPTGUARD_BASE_URL` | `https://api.promptguard.co/api/v1` | API base URL |
 | `mode` | - | `"enforce"` | `"enforce"` or `"monitor"` |
 | `failOpen` | - | `true` | Allow calls when Guard API is unreachable |
@@ -471,7 +566,7 @@ Device/scan-only credentials cannot reach these endpoints.
 
 > The proxy client (`PromptGuard`) talks to the `/api/v1/proxy` endpoints. If you set `baseUrl` / `PROMPTGUARD_BASE_URL` to `.../api/v1` (without `/proxy`), the SDK appends the `/proxy` suffix for you, so requests still land on the proxy.
 >
-> **Security:** the SDK sends your API key (and, in proxy mode, your prompt content) to whatever `PROMPTGUARD_BASE_URL` points at. Self-hosting is supported, so only point it at a host you trust.
+> **Security:** the SDK sends your API key (and, in proxy mode, your prompt content) to whatever `PROMPTGUARD_BASE_URL` points at. Self-hosting is supported, so only point it at a host you trust. A redirect is never followed, because it would carry the key to another address: it is an error with the code `unexpected_redirect`, so set the base URL to its final address.
 >
 > **Logging is process-global:** `logLevel` / `silent` set a single shared log level for the whole SDK. If several integrations or `init()` calls pass different values, the most recently constructed one wins. Use `setLogLevel()` directly for fine-grained control.
 
@@ -498,7 +593,8 @@ import { PromptGuard } from 'promptguard-sdk';
 
 const pg = new PromptGuard({ apiKey: 'pg_live_xxx' }); // a key with keys:write
 
-const made = await pg.apiKeys.create('batch', {
+const made = await pg.apiKeys.create({
+  name: 'batch',
   permissions: ['scan:write'],
   expiresAt: '2026-12-31T00:00:00Z',
 });
@@ -533,11 +629,23 @@ try {
     // when the Guard API recorded no event or predates the field.
     console.log(error.dashboardUrl);
   } else if (error instanceof GuardApiError) {
-    // Guard API is unreachable (only when failOpen=false)
-    console.log(error.statusCode);
+    // Guard API is unreachable or refused (only when failOpen=false)
+    console.log(error.statusCode, error.code);
   }
 }
 ```
+
+`PromptGuardError` and `GuardApiError` carry what the API said, each field `undefined` when it said nothing:
+
+| Field | Meaning |
+|-------|---------|
+| `code` | The stable code to branch on ([reference](https://docs.promptguard.co/production/error-handling#error-code-reference)) |
+| `docUrl` | The docs page for that code |
+| `param`, `details` | The field at fault, and every field that failed validation |
+| `retryAfter`, `resetsAt` | Seconds to wait, and when a spent allowance resets. Often days: do not sleep on it |
+| `reactivateUrl`, `onDemandUrl` | Where a person fixes an inactive subscription or a spent quota |
+| `requestId` | Quote it to support |
+| `body` | The whole response body, for a field not named here. Can echo content, so printing the error leaves it out |
 
 The same URL is on every decision as `decision.dashboardUrl`, for allow and redact decisions too, whenever the Guard API recorded an event. In proxy mode, the `PromptGuardError` a blocked request throws carries it as `error.dashboardUrl`.
 
@@ -548,7 +656,7 @@ Full TypeScript support with type definitions for all exports:
 ```typescript
 import type {
   ApiKey,
-  CreateApiKeyOptions,
+  CreateApiKeyParams,
   CreatedApiKey,
   GuardDecision,
   GuardMessage,
@@ -568,7 +676,7 @@ import type {
 } from 'promptguard-sdk';
 ```
 
-> **Response fields are camelCase, with one deliberate exception.** The SDK's normalized response objects (the `security`, `redteam`, `agent`, `apiKeys`, and `guard` namespaces) use camelCase field names (e.g. `summary.blockRate`, `result.testName`, `validation.riskScore`) regardless of the snake_case wire format, consistent with `GuardDecision` and `SecurityScanResult`. The **OpenAI-compatible** responses (`chat.completions`, i.e. `ChatCompletionResponse`) are the exception: they intentionally preserve OpenAI's snake_case shape (`choices[].finish_reason`, `usage.prompt_tokens`, …) so they stay drop-in compatible with the `openai` client. Request options are camelCase throughout (`maxTokens`, `targetPreset`), including `GuardContext` (`chainName`, `agentId`, `sessionId`, `toolCalls`).
+> **Response fields are camelCase, with one deliberate exception.** The SDK's normalized response objects (the `security`, `redteam`, `agent` and `guard` namespaces, and the [management resources](#for-agents)) use camelCase field names (e.g. `summary.blockRate`, `result.testName`, `validation.riskScore`) regardless of the snake_case wire format, consistent with `GuardDecision` and `SecurityScanResult`. The **OpenAI-compatible** responses (`chat.completions`, i.e. `ChatCompletionResponse`) are the exception: they intentionally preserve OpenAI's snake_case shape (`choices[].finish_reason`, `usage.prompt_tokens`, …) so they stay drop-in compatible with the `openai` client. Request options are camelCase throughout (`maxTokens`, `targetPreset`), including `GuardContext` (`chainName`, `agentId`, `sessionId`, `toolCalls`).
 
 ## Versioning and support
 

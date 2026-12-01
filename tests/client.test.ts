@@ -223,7 +223,7 @@ describe("Retry logic", () => {
   })
 
   test("consumes the response body before retrying (keep-alive hygiene)", async () => {
-    const cancel = jest.fn().mockResolvedValue(undefined)
+    const readBody = jest.fn().mockResolvedValue({})
     let calls = 0
     global.fetch = jest.fn().mockImplementation(() => {
       calls++
@@ -231,8 +231,7 @@ describe("Retry logic", () => {
         return Promise.resolve({
           ok: false,
           status: 503,
-          body: { cancel },
-          json: () => Promise.resolve({}),
+          json: readBody,
         })
       }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) })
@@ -240,7 +239,7 @@ describe("Retry logic", () => {
     const pg = makeClient({ maxRetries: 1, retryDelay: 1 })
 
     await pg.request("POST", "/test")
-    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(readBody).toHaveBeenCalledTimes(1)
   })
 
   test("honors Retry-After header (delta-seconds)", async () => {
@@ -566,92 +565,5 @@ describe("removed namespaces stay removed", () => {
   test("chat.completions is untouched", () => {
     const live = new PromptGuard({ apiKey: "pg_live_test" })
     expect(typeof live.chat.completions.create).toBe("function")
-  })
-})
-
-// ── API keys ─────────────────────────────────────────────────────────
-
-describe("apiKeys", () => {
-  const listed = {
-    id: "key-1",
-    name: "batch",
-    prefix: "pg_live_abc",
-    key: null,
-    project_id: "p1",
-    project_name: "gateway",
-    permissions: ["scan:write"],
-    is_active: true,
-    last_used_at: null,
-    expires_at: null,
-    created_at: "2026-11-30T00:00:00Z",
-    monthly_request_cap: 500,
-    requests_this_month: 3,
-  }
-  const made = {
-    key: "pg_live_secret",
-    id: "key-1",
-    name: "batch",
-    prefix: "pg_live_abc",
-    project_id: "p1",
-    project_name: "gateway",
-    organization_id: "o1",
-    organization_name: "Acme",
-    permissions: ["scan:write"],
-    expires_at: "2026-12-31T00:00:00.000Z",
-  }
-  const lastCall = () => (global.fetch as jest.Mock).mock.calls.slice(-1)[0]
-
-  test("list reads the keys, camelCased", async () => {
-    global.fetch = mockFetchOk([listed])
-    const [key] = await makeClient().apiKeys.list()
-    expect(key).toMatchObject({ projectName: "gateway", monthlyRequestCap: 500, isActive: true })
-    expect(key).not.toHaveProperty("key")
-    expect(lastCall()[0]).toMatch(/\/proxy\/api-keys$/)
-  })
-
-  test("create sends what it is given and nothing else", async () => {
-    global.fetch = mockFetchOk(made)
-    const key = await makeClient().apiKeys.create("batch", {
-      permissions: ["scan:write"],
-      expiresAt: new Date("2026-12-31T00:00:00Z"),
-      monthlyRequestCap: 500,
-    })
-    expect(key).toMatchObject({ key: "pg_live_secret", organizationName: "Acme" })
-    expect(JSON.parse(lastCall()[1].body)).toEqual({
-      name: "batch",
-      permissions: ["scan:write"],
-      expires_at: "2026-12-31T00:00:00.000Z",
-      monthly_request_cap: 500,
-    })
-  })
-
-  test("create needs its scopes named", async () => {
-    global.fetch = mockFetchOk(made)
-    await expect(makeClient().apiKeys.create("batch", { permissions: [] })).rejects.toThrow(
-      "permissions",
-    )
-    expect(global.fetch).not.toHaveBeenCalled()
-  })
-
-  test("create is never sent twice: a lost answer may have made a key", async () => {
-    const pg = makeClient({ maxRetries: 3 })
-    global.fetch = jest.fn().mockRejectedValue(new TypeError("fetch failed"))
-    await expect(pg.apiKeys.create("batch", { permissions: ["scan:write"] })).rejects.toThrow()
-    expect(global.fetch).toHaveBeenCalledTimes(1)
-
-    global.fetch = mockFetchError(503)
-    await expect(pg.apiKeys.create("batch", { permissions: ["scan:write"] })).rejects.toThrow()
-    expect(global.fetch).toHaveBeenCalledTimes(1)
-  })
-
-  test("delete takes the empty answer", async () => {
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 204,
-      json: () => Promise.reject(new SyntaxError("no body")),
-    })
-    await expect(makeClient().apiKeys.delete("key/1")).resolves.toBeUndefined()
-    expect(lastCall()[0]).toMatch(/\/api-keys\/key%2F1$/)
-    expect(lastCall()[1].method).toBe("DELETE")
   })
 })

@@ -150,7 +150,7 @@ export class PromptGuardCallbackHandler {
    */
   private runSessions = new Map<string, string | undefined>()
 
-  constructor(options: PromptGuardCallbackOptions) {
+  constructor(options: PromptGuardCallbackOptions = {}) {
     if (options.silent) setLogLevel("silent")
     else if (options.logLevel) setLogLevel(options.logLevel)
 

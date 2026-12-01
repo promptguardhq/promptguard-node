@@ -3,12 +3,38 @@
  * security scanning, retry logic, and namespace helpers.
  */
 
+import { apiRootOf, InvalidPath, normalizeApiPath, type QueryValue, withQuery } from "./api-path"
+import { Approvals } from "./approvals"
+import {
+  type ApiErrorDetail,
+  type ApiErrorInfo,
+  assignErrorInfo,
+  errorCode,
+  isRedirect,
+  parseApiError,
+  REDIRECT_MESSAGE,
+  retryAfterSeconds,
+  UNEXPECTED_REDIRECT,
+  webUrl,
+} from "./error-body"
 import { DEFAULT_BASE_URL, resolveCredentials } from "./resolve"
+import {
+  Alerts,
+  ApiKeys,
+  AuditEvents,
+  Events,
+  Guardrails,
+  Mcp,
+  Overlays,
+  Projects,
+  Usage,
+} from "./resources"
 import {
   computeRetryDelayMs,
   isRetryableNetworkError,
+  isRetryableResponse,
   parseRetryAfterMs,
-  RETRYABLE_STATUS_CODES,
+  sleep,
 } from "./retry"
 import { SDK_VERSION } from "./version"
 
@@ -17,7 +43,8 @@ import { SDK_VERSION } from "./version"
 // ---------------------------------------------------------------------------
 
 export interface PromptGuardConfig {
-  apiKey: string
+  /** Default: `PROMPTGUARD_API_KEY`. One of the two is required. */
+  apiKey?: string
   /**
    * API base URL. Defaults to the public PromptGuard proxy
    * (`https://api.promptguard.co/api/v1/proxy`) or `PROMPTGUARD_BASE_URL`.
@@ -35,6 +62,29 @@ export interface PromptGuardConfig {
   /** Base delay in ms between retries (exponential backoff). Default: `1000`. */
   retryDelay?: number
 }
+
+/** Options for {@link PromptGuard.api}. */
+export interface ApiOptions {
+  /** Sent as the JSON body. */
+  json?: unknown
+  /** Query parameters; `null` and `undefined` are left out, a Date is ISO 8601. */
+  query?: Record<string, QueryValue | readonly QueryValue[]>
+  /**
+   * Sent as `Idempotency-Key`. Passing one also lets a POST or PATCH be
+   * retried after a failure that may have carried it out.
+   */
+  idempotencyKey?: string
+  /**
+   * The approval a person gave this exact request, sent as
+   * `PromptGuard-Approval`. It works once, so a request carrying one is not
+   * repeated after a failure that may have carried it out (unless an
+   * `idempotencyKey` is sent too).
+   */
+  approvalId?: string
+}
+
+/** Methods whose repeat has the effect of one call. */
+const REPEATABLE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "PUT", "DELETE"])
 
 // ---------------------------------------------------------------------------
 // Request / response shapes
@@ -200,105 +250,6 @@ function toRedTeamSummary(w: RedTeamSummaryWire): RedTeamSummary {
   }
 }
 
-/** An API key as it is listed: never its secret. */
-export interface ApiKey {
-  id: string
-  name: string
-  prefix: string
-  projectId: string | null
-  projectName: string | null
-  permissions: string[]
-  isActive: boolean
-  lastUsedAt: string | null
-  expiresAt: string | null
-  createdAt: string
-  monthlyRequestCap: number | null
-  requestsThisMonth: number
-}
-
-/** An API key just created. `key` is its secret, returned this once. */
-export interface CreatedApiKey {
-  key: string
-  id: string
-  name: string
-  prefix: string
-  projectId: string
-  projectName: string
-  organizationId: string
-  organizationName: string | null
-  permissions: string[]
-  expiresAt: string | null
-}
-
-export interface CreateApiKeyOptions {
-  /** What the key may reach, such as `["scan:write", "proxy:write"]`. */
-  permissions: string[]
-  /** Defaults to the calling key's project. */
-  projectId?: string
-  expiresAt?: Date | string
-  monthlyRequestCap?: number
-}
-
-interface ApiKeyWire {
-  id: string
-  name: string
-  prefix: string
-  project_id: string | null
-  project_name: string | null
-  permissions: string[]
-  is_active: boolean
-  last_used_at: string | null
-  expires_at?: string | null
-  created_at: string
-  monthly_request_cap?: number | null
-  requests_this_month?: number
-}
-
-interface CreatedApiKeyWire {
-  key: string
-  id: string
-  name: string
-  prefix: string
-  project_id: string
-  project_name: string
-  organization_id: string
-  organization_name: string | null
-  permissions: string[]
-  expires_at: string | null
-}
-
-function toApiKey(w: ApiKeyWire): ApiKey {
-  return {
-    id: w.id,
-    name: w.name,
-    prefix: w.prefix,
-    projectId: w.project_id,
-    projectName: w.project_name,
-    permissions: w.permissions,
-    isActive: w.is_active,
-    lastUsedAt: w.last_used_at,
-    expiresAt: w.expires_at ?? null,
-    createdAt: w.created_at,
-    monthlyRequestCap: w.monthly_request_cap ?? null,
-    requestsThisMonth: w.requests_this_month ?? 0,
-  }
-}
-
-function toCreatedApiKey(w: CreatedApiKeyWire): CreatedApiKey {
-  return {
-    key: w.key,
-    id: w.id,
-    name: w.name,
-    prefix: w.prefix,
-    projectId: w.project_id,
-    projectName: w.project_name,
-    organizationId: w.organization_id,
-    organizationName: w.organization_name,
-    permissions: w.permissions,
-    expiresAt: w.expires_at,
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Namespace classes
 // ---------------------------------------------------------------------------
@@ -378,6 +329,19 @@ export function buildRequestUrl(baseUrl: string, path: string): string {
   const basePath = url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname
   url.pathname = `${basePath}${path}`
   return url.toString()
+}
+
+/** A signal that aborts when either does (`AbortSignal.any` needs Node 20.3). */
+function anySignal(timeout: AbortSignal, other: AbortSignal | undefined): AbortSignal {
+  if (!other) return timeout
+  const both = new AbortController()
+  const abort = (from: AbortSignal) => {
+    if (from.aborted) both.abort(from.reason)
+    else from.addEventListener("abort", () => both.abort(from.reason), { once: true })
+  }
+  abort(timeout)
+  abort(other)
+  return both.signal
 }
 
 class ChatCompletions {
@@ -498,65 +462,6 @@ class RedTeam {
   }
 }
 
-/**
- * Manage API keys, in the organization the client's own key acts in.
- *
- * Needs a key with `keys:read` to list and `keys:write` to create and delete. A
- * key creates only keys within its own scopes, expiry and caps. For a first
- * key, use `promptguard key create` in the CLI: an SDK has no browser to ask
- * you in.
- */
-class ApiKeys {
-  private client: PromptGuard
-
-  constructor(client: PromptGuard) {
-    this.client = client
-  }
-
-  /** The keys you created in this organization. Never their secrets. */
-  async list(): Promise<ApiKey[]> {
-    const raw = await this.client.request<ApiKeyWire[]>("GET", "/api-keys")
-    return raw.map(toApiKey)
-  }
-
-  /**
-   * Create a key. Its secret is `key`, returned this once.
-   *
-   * Never retried: a create whose answer was lost may have made a key, and a
-   * second one would leave the first with nobody holding it.
-   */
-  async create(name: string, options: CreateApiKeyOptions): Promise<CreatedApiKey> {
-    // The API reads no permissions as full access, until 2027-02-06. A key
-    // made from code names what it may reach.
-    if (!options?.permissions?.length) {
-      throw new PromptGuardError(
-        "permissions must name at least one scope, such as ['scan:write', 'proxy:write']",
-        "missing_permissions",
-        400,
-      )
-    }
-    const { permissions, projectId, expiresAt, monthlyRequestCap } = options
-    const raw = await this.client.request<CreatedApiKeyWire>(
-      "POST",
-      "/api-keys",
-      {
-        name,
-        permissions,
-        project_id: projectId,
-        expires_at: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt,
-        monthly_request_cap: monthlyRequestCap,
-      },
-      { retry: false },
-    )
-    return toCreatedApiKey(raw)
-  }
-
-  /** Delete a key. It stops working at once. */
-  async delete(keyId: string): Promise<void> {
-    await this.client.request("DELETE", `/api-keys/${encodeURIComponent(keyId)}`)
-  }
-}
-
 // ---------------------------------------------------------------------------
 // PromptGuard client
 // ---------------------------------------------------------------------------
@@ -568,9 +473,28 @@ export class PromptGuard {
   security: Security
   agent: Agent
   redteam: RedTeam
-  apiKeys: ApiKeys
+  /** Projects. Management calls go to {@link PromptGuard.apiRoot}. */
+  readonly projects: Projects
+  /** API keys. */
+  readonly apiKeys: ApiKeys
+  /** A project's guardrail configuration. */
+  readonly guardrails: Guardrails
+  /** Usage against the plan. */
+  readonly usage: Usage
+  /** Security events. Needs a SIEM export key. */
+  readonly events: Events
+  /** Alerts. Needs a SIEM export key. */
+  readonly alerts: Alerts
+  /** The audit trail. Needs a SIEM export key. */
+  readonly auditEvents: AuditEvents
+  /** Policy overlays: preview a change, then apply it. */
+  readonly overlays: Overlays
+  /** Writes a person must approve: read one, wait for it, cancel it. */
+  readonly approvals: Approvals
+  /** MCP server tool lists. */
+  readonly mcp: Mcp
 
-  constructor(config: PromptGuardConfig) {
+  constructor(config: PromptGuardConfig = {}) {
     const { apiKey, baseUrl } = resolveCredentials(config.apiKey, config.baseUrl, PROXY_BASE_URL)
 
     this.config = {
@@ -587,7 +511,25 @@ export class PromptGuard {
     this.security = new Security(this)
     this.agent = new Agent(this)
     this.redteam = new RedTeam(this)
+    this.projects = new Projects(this)
     this.apiKeys = new ApiKeys(this)
+    this.guardrails = new Guardrails(this)
+    this.usage = new Usage(this)
+    this.events = new Events(this)
+    this.alerts = new Alerts(this)
+    this.auditEvents = new AuditEvents(this)
+    this.overlays = new Overlays(this)
+    this.mcp = new Mcp(this)
+    this.approvals = new Approvals(this, async (path, signal) => {
+      let retryAfter: number | undefined
+      const body = await this.send("GET", this.apiUrl(path), {
+        signal,
+        onResponse: (response) => {
+          retryAfter = retryAfterSeconds(response.headers.get("retry-after"))
+        },
+      })
+      return { body, retryAfter }
+    })
   }
 
   /**
@@ -603,17 +545,83 @@ export class PromptGuard {
     return this.config.baseUrl
   }
 
-  async request<T>(
-    method: string,
-    path: string,
-    body?: unknown,
-    options: { retry?: boolean } = {},
-  ): Promise<T> {
-    const url = buildRequestUrl(this.config.baseUrl, path)
-    let lastError: Error | undefined
-    const maxRetries = options.retry === false ? 0 : this.config.maxRetries
+  /**
+   * The API root management calls go to (`.../api/v1`): the base URL without
+   * its `/proxy` suffix.
+   */
+  get apiRoot(): string {
+    return apiRootOf(this.config.baseUrl)
+  }
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  /**
+   * Call a proxy path (under `.../api/v1/proxy`). For any other API path, use
+   * {@link PromptGuard.api}.
+   */
+  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return this.send<T>(method, buildRequestUrl(this.config.baseUrl, path), {
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  }
+
+  /**
+   * Call any `/api/v1` path: the escape hatch for an endpoint this client has
+   * no method for. (The Python SDK calls this `request`; here that name is the
+   * proxy call above.)
+   *
+   * `path` is relative to the API root; `/projects` and `/api/v1/projects` are
+   * the same call. An absolute URL, a path that leaves `/api/v1` and a redirect
+   * are refused, so the API key only ever goes to the configured host. The
+   * response is returned as the API sent it (snake_case); a `204` resolves to
+   * `undefined`.
+   *
+   * GET, HEAD, PUT and DELETE are retried like every other call. POST and PATCH
+   * are retried only after a 429, which refused the request, unless you pass an
+   * `idempotencyKey`; the client never sends one of its own.
+   *
+   * @throws {PromptGuardError} `invalid_path` before anything is sent, or the
+   *   API's own error.
+   */
+  async api<T = unknown>(method: string, path: string, options: ApiOptions = {}): Promise<T> {
+    const verb = method.toUpperCase()
+    const { approvalId, idempotencyKey, json, query } = options
+    return this.send<T>(verb, withQuery(this.apiUrl(path), query), {
+      body: json === undefined ? undefined : JSON.stringify(json),
+      headers: {
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+        ...(approvalId ? { "PromptGuard-Approval": approvalId } : {}),
+      },
+      mayRepeat: Boolean(idempotencyKey) || (REPEATABLE_METHODS.has(verb) && !approvalId),
+    })
+  }
+
+  /** The URL of a path under the API root. */
+  private apiUrl(path: string): string {
+    try {
+      return buildRequestUrl(this.apiRoot, normalizeApiPath(path))
+    } catch (err) {
+      if (!(err instanceof InvalidPath)) throw err
+      throw new PromptGuardError(`Refused the API path: ${err.message}`, "invalid_path", 0)
+    }
+  }
+
+  private async send<T>(
+    method: string,
+    url: string,
+    options: {
+      body?: string
+      headers?: Record<string, string>
+      /** Whether to retry when the request may already have been carried out. */
+      mayRepeat?: boolean
+      /** Ends the request, and any wait between attempts. */
+      signal?: AbortSignal
+      /** Sees a successful response before its body is read. */
+      onResponse?: (response: Response) => void
+    },
+  ): Promise<T> {
+    const mayRepeat = options.mayRepeat ?? true
+    let lastError: Error | undefined
+
+    for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
       try {
         const response = await fetch(url, {
           method,
@@ -622,58 +630,46 @@ export class PromptGuard {
             "Content-Type": "application/json",
             "X-PromptGuard-SDK": "node",
             "X-PromptGuard-Version": SDK_VERSION,
+            ...options.headers,
           },
-          body: body ? JSON.stringify(body) : undefined,
-          signal: AbortSignal.timeout(this.config.timeout),
+          body: options.body,
+          // fetch would carry X-API-Key along to wherever a redirect points.
+          redirect: "manual",
+          signal: anySignal(AbortSignal.timeout(this.config.timeout), options.signal),
         })
 
-        if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxRetries) {
-          // Consume the body so undici can release the connection back to
-          // the keep-alive pool instead of leaking it per retried attempt.
-          await response.body?.cancel().catch(() => {})
-          // Honor Retry-After when the server provides one; otherwise use
-          // exponential backoff. Add small jitter to avoid thundering herds.
-          const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"))
-          const delay = computeRetryDelayMs(this.config.retryDelay, attempt, retryAfterMs)
-          await new Promise((r) => setTimeout(r, delay))
-          continue
-        }
-
         if (!response.ok) {
-          const errorBody = (await response.json().catch(() => ({}))) as {
-            error?: {
-              message?: string
-              code?: string
-              type?: string
-              upgrade_url?: string
-              current_plan?: string
-              requests_used?: number
-              requests_limit?: number
-              dashboard_url?: string | null
-            }
+          // The body comes first: its code decides whether a retry can help.
+          // Reading it also releases the connection to the keep-alive pool.
+          const parsedBody: unknown = await response.json().catch(() => undefined)
+          if (
+            attempt < this.config.maxRetries &&
+            (mayRepeat || response.status === 429) &&
+            isRetryableResponse(response.status, errorCode(parsedBody))
+          ) {
+            // Honor Retry-After when the server provides one; otherwise use
+            // exponential backoff. Add small jitter to avoid thundering herds.
+            const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"))
+            const delay = computeRetryDelayMs(this.config.retryDelay, attempt, retryAfterMs)
+            await sleep(delay, options.signal)
+            continue
           }
-          const err = errorBody.error
+          const { message, code, ...info } = parseApiError(parsedBody, response)
+          if (isRedirect(response)) {
+            throw new PromptGuardError(REDIRECT_MESSAGE, UNEXPECTED_REDIRECT, response.status, info)
+          }
           throw new PromptGuardError(
-            err?.message || "Request failed",
+            message || "Request failed",
             // Server-forwarded codes pass through verbatim; SDK-minted codes use
             // lower_snake_case (matching `missing_api_key` and the server style).
-            err?.code || "unknown",
+            code || "unknown",
             response.status,
-            {
-              type: err?.type,
-              upgradeUrl: err?.upgrade_url,
-              currentPlan: err?.current_plan,
-              requestsUsed: err?.requests_used,
-              requestsLimit: err?.requests_limit,
-              // The decided event's page: in the error body, and in a header
-              // on every proxy response that recorded an event.
-              dashboardUrl:
-                eventPageUrl(err?.dashboard_url) ??
-                eventPageUrl(response.headers?.get?.("x-promptguard-dashboard-url")),
-            },
+            info,
           )
         }
 
+        options.onResponse?.(response)
+        // No content: there is no body to parse, and nothing to retry.
         if (response.status === 204) return undefined as T
 
         try {
@@ -687,10 +683,8 @@ export class PromptGuard {
             "invalid_response_body",
             response.status,
           )
-          if (attempt < maxRetries) {
-            await new Promise((r) =>
-              setTimeout(r, computeRetryDelayMs(this.config.retryDelay, attempt)),
-            )
+          if (mayRepeat && attempt < this.config.maxRetries) {
+            await sleep(computeRetryDelayMs(this.config.retryDelay, attempt), options.signal)
             continue
           }
           throw lastError
@@ -700,14 +694,12 @@ export class PromptGuard {
         // Deterministic pre-flight failures (circular JSON body, invalid
         // header value) can never succeed on retry, surface them
         // immediately instead of burning the full backoff schedule.
-        if (!isRetryableNetworkError(err)) throw err
+        if (!isRetryableNetworkError(err) || !mayRepeat || options.signal?.aborted) throw err
         lastError = err as Error
-        if (attempt < maxRetries) {
+        if (attempt < this.config.maxRetries) {
           // Mirror the status-code retry path: exponential backoff plus
           // jitter so concurrent clients don't retry in lockstep.
-          await new Promise((r) =>
-            setTimeout(r, computeRetryDelayMs(this.config.retryDelay, attempt)),
-          )
+          await sleep(computeRetryDelayMs(this.config.retryDelay, attempt), options.signal)
         }
       }
     }
@@ -720,12 +712,13 @@ export class PromptGuard {
 // Error
 // ---------------------------------------------------------------------------
 
-export class PromptGuardError extends Error {
+export class PromptGuardError extends Error implements ApiErrorInfo {
   /**
    * Machine-readable error code. Server-forwarded codes pass through verbatim
    * (their own casing). Codes minted by the SDK itself use lower_snake_case:
    * `missing_api_key`, `streaming_not_supported`, `invalid_response_body`,
-   * `max_retries`, and the fallback `unknown`.
+   * `max_retries`, `invalid_path`, `unexpected_redirect`, `approval_wait_timeout`,
+   * `approval_wait_aborted`, and the fallback `unknown`.
    */
   code: string
   statusCode: number
@@ -739,18 +732,48 @@ export class PromptGuardError extends Error {
    * block names the event that blocked it), or `null` when it named none.
    */
   dashboardUrl: string | null
+  /** On `approval_required`: the approval to wait for and send back. */
+  approvalId?: string
+  /** On `approval_required`: where a person approves or declines. */
+  approvalUrl?: string
+  /** On `approval_required`: when the approval stops waiting, ISO 8601. */
+  expiresAt?: string
+  /** The docs page for this error's code. */
+  docUrl?: string
+  /** On `invalid_request`, one entry per field that failed validation. */
+  details?: ApiErrorDetail[]
+  /** The field or header at fault, such as `messages.0.role`. */
+  param?: string
+  /** Quote it to support: `X-Request-ID`, else the body's `error_id`. */
+  requestId?: string
+  /** Seconds to wait, as the server said it; often days for a spent quota. */
+  retryAfter?: number
+  /** When a spent allowance resets, ISO 8601. */
+  resetsAt?: string
+  /** Where to reactivate an inactive subscription. */
+  reactivateUrl?: string
+  /** Where to turn on usage beyond the plan, on plans that sell it. */
+  onDemandUrl?: string
+  /**
+   * The response body as parsed JSON, for a field this class does not name.
+   * Not enumerable: it can echo content, so printing the error leaves it out.
+   */
+  body?: unknown
 
   constructor(
     message: string,
     code: string,
     statusCode: number,
-    extra?: {
+    extra?: ApiErrorInfo & {
       type?: string
       upgradeUrl?: string
       currentPlan?: string
       requestsUsed?: number
       requestsLimit?: number
       dashboardUrl?: string | null
+      approvalId?: string
+      approvalUrl?: string
+      expiresAt?: string
     },
   ) {
     // Keep the human-readable message clean; the machine-readable `code` is
@@ -765,6 +788,10 @@ export class PromptGuardError extends Error {
     this.requestsUsed = extra?.requestsUsed
     this.requestsLimit = extra?.requestsLimit
     this.dashboardUrl = extra?.dashboardUrl ?? null
+    this.approvalId = extra?.approvalId
+    this.approvalUrl = extra?.approvalUrl
+    this.expiresAt = extra?.expiresAt
+    assignErrorInfo(this, extra)
   }
 }
 
@@ -775,11 +802,5 @@ export class PromptGuardError extends Error {
  * as a link.
  */
 export function eventPageUrl(value: unknown): string | null {
-  if (typeof value !== "string" || value === "") return null
-  try {
-    const { protocol } = new URL(value)
-    return protocol === "https:" || protocol === "http:" ? value : null
-  } catch {
-    return null
-  }
+  return webUrl(value) ?? null
 }

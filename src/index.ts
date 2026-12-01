@@ -27,6 +27,10 @@
  * ```
  */
 
+// Values `client.api()` accepts in a query
+export type { QueryValue } from "./api-path"
+// Approvals
+export type { Approval, ApprovalWaitOptions } from "./approvals"
 // Auto-instrumentation
 export {
   detectedUnpatched,
@@ -38,11 +42,9 @@ export {
 } from "./auto"
 // Proxy client types (for `import type { ... } from 'promptguard-sdk'`)
 export type {
-  ApiKey,
+  ApiOptions,
   ChatCompletionRequest,
   ChatCompletionResponse,
-  CreateApiKeyOptions,
-  CreatedApiKey,
   Message,
   PromptGuardConfig,
   RedactResult,
@@ -53,6 +55,8 @@ export type {
 } from "./client"
 // Proxy client
 export { PromptGuard, PromptGuardError } from "./client"
+// What both API error classes carry
+export type { ApiErrorDetail, ApiErrorInfo } from "./error-body"
 // Guard client (standalone scanning)
 export {
   GuardApiError,
@@ -61,18 +65,56 @@ export {
   type GuardContext,
   type GuardContextWire,
   GuardDecision,
+  type GuardEntitlement,
+  type GuardEntitlementWire,
   type GuardMessage,
   type GuardRequestBody,
   type GuardResponseBody,
   PromptGuardBlockedError,
+  type ScanManyInput,
+  type ScanManyItem,
+  type ScanManyOptions,
   type ScanOptions,
+  type SkippedMatch,
   type ThreatDetail,
+  type UnavailableCheck,
+  type UnscannedPart,
 } from "./guard"
 // Framework integrations (re-exported for convenience)
 export { PromptGuardCallbackHandler } from "./integrations/langchain"
 export { promptGuardMiddleware, promptguard } from "./integrations/vercel-ai"
 // Logging controls
 export { getLogLevel, type LogLevel, setLogLevel } from "./logger"
+// Management resources
+export type {
+  ApiKey,
+  AuditEvent,
+  CreateApiKeyParams,
+  CreatedApiKey,
+  CreateProjectParams,
+  ExportFilters,
+  ExportPage,
+  GuardrailsConfig,
+  GuardrailsResponse,
+  ManifestFinding,
+  ManifestScanParams,
+  ManifestScanResult,
+  McpOtherServer,
+  McpTool,
+  Overlay,
+  OverlayApplyParams,
+  OverlayDelta,
+  OverlayDivergence,
+  OverlayPreview,
+  OverlayPreviewParams,
+  OverlayWarning,
+  Project,
+  SampleSource,
+  SecurityEvent,
+  ToolHash,
+  UsageStats,
+  WriteOptions,
+} from "./resources"
 // Integration self-check
 export {
   type CheckStatus,
