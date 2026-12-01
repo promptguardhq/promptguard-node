@@ -3,6 +3,7 @@
  * security scanning, retry logic, and namespace helpers.
  */
 
+import { apiRootOf, InvalidPath, normalizeApiPath, type QueryValue, withQuery } from "./api-path"
 import {
   type ApiErrorDetail,
   type ApiErrorInfo,
@@ -43,6 +44,22 @@ export interface PromptGuardConfig {
   /** Base delay in ms between retries (exponential backoff). Default: `1000`. */
   retryDelay?: number
 }
+
+/** Options for {@link PromptGuard.api}. */
+export interface ApiOptions {
+  /** Sent as the JSON body. */
+  json?: unknown
+  /** Query parameters; `null` and `undefined` are left out, a Date is ISO 8601. */
+  query?: Record<string, QueryValue | readonly QueryValue[]>
+  /**
+   * Sent as `Idempotency-Key`. Passing one also lets a POST or PATCH be
+   * retried after a failure that may have carried it out.
+   */
+  idempotencyKey?: string
+}
+
+/** Methods whose repeat has the effect of one call. */
+const REPEATABLE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "PUT", "DELETE"])
 
 // ---------------------------------------------------------------------------
 // Request / response shapes
@@ -451,8 +468,72 @@ export class PromptGuard {
     return this.config.baseUrl
   }
 
+  /**
+   * The API root management calls go to (`.../api/v1`): the base URL without
+   * its `/proxy` suffix.
+   */
+  get apiRoot(): string {
+    return apiRootOf(this.config.baseUrl)
+  }
+
+  /**
+   * Call a proxy path (under `.../api/v1/proxy`). For any other API path, use
+   * {@link PromptGuard.api}.
+   */
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const url = buildRequestUrl(this.config.baseUrl, path)
+    return this.send<T>(method, buildRequestUrl(this.config.baseUrl, path), {
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  }
+
+  /**
+   * Call any `/api/v1` path: the escape hatch for an endpoint this client has
+   * no method for. (The Python SDK calls this `request`; here that name is the
+   * proxy call above.)
+   *
+   * `path` is relative to the API root; `/projects` and `/api/v1/projects` are
+   * the same call. An absolute URL, a path that leaves `/api/v1` and a redirect
+   * are refused, so the API key only ever goes to the configured host. The
+   * response is returned as the API sent it (snake_case); a `204` resolves to
+   * `undefined`.
+   *
+   * GET, HEAD, PUT and DELETE are retried like every other call. POST and PATCH
+   * are retried only after a 429, which refused the request, unless you pass an
+   * `idempotencyKey`; the client never sends one of its own.
+   *
+   * @throws {PromptGuardError} `invalid_path` before anything is sent, or the
+   *   API's own error.
+   */
+  async api<T = unknown>(method: string, path: string, options: ApiOptions = {}): Promise<T> {
+    const verb = method.toUpperCase()
+    let relative: string
+    try {
+      relative = normalizeApiPath(path)
+    } catch (err) {
+      if (!(err instanceof InvalidPath)) throw err
+      throw new PromptGuardError(`Refused the API path: ${err.message}`, "invalid_path", 0)
+    }
+    return this.send<T>(verb, withQuery(buildRequestUrl(this.apiRoot, relative), options.query), {
+      body: options.json === undefined ? undefined : JSON.stringify(options.json),
+      headers: options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
+      redirect: "manual",
+      mayRepeat: REPEATABLE_METHODS.has(verb) || Boolean(options.idempotencyKey),
+    })
+  }
+
+  private async send<T>(
+    method: string,
+    url: string,
+    options: {
+      body?: string
+      headers?: Record<string, string>
+      /** `manual` makes a redirect an error instead of following it. */
+      redirect?: "manual"
+      /** Whether to retry when the request may already have been carried out. */
+      mayRepeat?: boolean
+    },
+  ): Promise<T> {
+    const mayRepeat = options.mayRepeat ?? true
     let lastError: Error | undefined
 
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
@@ -464,8 +545,10 @@ export class PromptGuard {
             "Content-Type": "application/json",
             "X-PromptGuard-SDK": "node",
             "X-PromptGuard-Version": SDK_VERSION,
+            ...options.headers,
           },
-          body: body ? JSON.stringify(body) : undefined,
+          body: options.body,
+          ...(options.redirect ? { redirect: options.redirect } : {}),
           signal: AbortSignal.timeout(this.config.timeout),
         })
 
@@ -475,6 +558,7 @@ export class PromptGuard {
           const parsedBody: unknown = await response.json().catch(() => undefined)
           if (
             attempt < this.config.maxRetries &&
+            (mayRepeat || response.status === 429) &&
             isRetryableResponse(response.status, errorCode(parsedBody))
           ) {
             // Honor Retry-After when the server provides one; otherwise use
@@ -485,6 +569,14 @@ export class PromptGuard {
             continue
           }
           const { message, code, ...info } = parseApiError(parsedBody, response)
+          if (response.status >= 300 && response.status < 400) {
+            throw new PromptGuardError(
+              "The API answered with a redirect, which is not followed. Check the base URL.",
+              "unexpected_redirect",
+              response.status,
+              info,
+            )
+          }
           throw new PromptGuardError(
             message || "Request failed",
             // Server-forwarded codes pass through verbatim; SDK-minted codes use
@@ -494,6 +586,9 @@ export class PromptGuard {
             info,
           )
         }
+
+        // No content: there is no body to parse, and nothing to retry.
+        if (response.status === 204) return undefined as T
 
         try {
           return (await response.json()) as T
@@ -506,7 +601,7 @@ export class PromptGuard {
             "invalid_response_body",
             response.status,
           )
-          if (attempt < this.config.maxRetries) {
+          if (mayRepeat && attempt < this.config.maxRetries) {
             await new Promise((r) =>
               setTimeout(r, computeRetryDelayMs(this.config.retryDelay, attempt)),
             )
@@ -519,7 +614,7 @@ export class PromptGuard {
         // Deterministic pre-flight failures (circular JSON body, invalid
         // header value) can never succeed on retry, surface them
         // immediately instead of burning the full backoff schedule.
-        if (!isRetryableNetworkError(err)) throw err
+        if (!isRetryableNetworkError(err) || !mayRepeat) throw err
         lastError = err as Error
         if (attempt < this.config.maxRetries) {
           // Mirror the status-code retry path: exponential backoff plus
@@ -544,7 +639,8 @@ export class PromptGuardError extends Error implements ApiErrorInfo {
    * Machine-readable error code. Server-forwarded codes pass through verbatim
    * (their own casing). Codes minted by the SDK itself use lower_snake_case:
    * `missing_api_key`, `streaming_not_supported`, `invalid_response_body`,
-   * `max_retries`, and the fallback `unknown`.
+   * `max_retries`, `invalid_path`, `invalid_argument`, `unexpected_redirect`, and the
+   * fallback `unknown`.
    */
   code: string
   statusCode: number

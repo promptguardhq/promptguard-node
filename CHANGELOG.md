@@ -26,6 +26,13 @@ survives three releases is a changelog nobody is maintaining.
   `body`; `GuardApiError` also has `code` and `type`. A refusal that carries
   its code at the top level of the body (`overlay_loosens_core_detectors`) is
   no longer reported as `unknown`.
+- **`client.api(method, path, { json, query, idempotencyKey })` reaches any
+  `/api/v1` path** on the API root beside the proxy URL (`client.apiRoot`),
+  with the client's key, retries and typed errors. Absolute URLs, paths that
+  leave `/api/v1` and redirects are refused, so the key never goes to another
+  host. A `204` resolves to `undefined`. The client sends no idempotency key
+  of its own, and repeats a POST or PATCH only after a 429 unless you pass
+  one. (The Python SDK calls this `request`; here that name is the proxy call.)
 
 ### Fixed
 
@@ -37,6 +44,8 @@ survives three releases is a changelog nobody is maintaining.
   `subscription_inactive`, `upstream_spend_cap_reached` or `bot_detected`, in
   the `PromptGuard` client, `GuardClient`, the framework integrations and
   auto-instrumentation.
+- **`request()` resolves to `undefined` on a `204`** instead of retrying the
+  empty body and throwing `invalid_response_body`.
 
 ## [2.6.1] - 2026-11-16
 
