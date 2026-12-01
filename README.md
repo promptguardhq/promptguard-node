@@ -491,6 +491,31 @@ Native ES module apps are covered when Node starts with `node --import promptgua
 - **OpenAI `APIPromise` helpers are not preserved by auto-instrumentation.** Patched methods return a plain `Promise`, so `.withResponse()` / `.asResponse()` on `client.chat.completions.create(...)` are unavailable while `init()` is active. `await` the call and use the plain result instead.
 - **Proxy client streaming:** `pg.chat.completions.create({ stream: true })` is rejected with a clear error, streaming is not yet supported by the proxy client.
 
+## Managing API Keys
+
+```typescript
+import { PromptGuard } from 'promptguard-sdk';
+
+const pg = new PromptGuard({ apiKey: 'pg_live_xxx' }); // a key with keys:write
+
+const made = await pg.apiKeys.create('batch', {
+  permissions: ['scan:write'],
+  expiresAt: '2026-12-31T00:00:00Z',
+});
+console.log(made.prefix, 'in', made.projectName); // made.key is returned this once
+
+for (const key of await pg.apiKeys.list()) {
+  console.log(key.name, key.prefix, key.lastUsedAt);
+}
+
+await pg.apiKeys.delete(made.id);
+```
+
+These act in the organization your key acts in, and a key creates only keys
+within its own scopes, expiry and caps. For a first key, run
+`promptguard key create` in the [CLI](https://docs.promptguard.co/tools/cli#create-a-key):
+you approve it in your browser.
+
 ## Error Handling
 
 ```typescript
@@ -522,6 +547,9 @@ Full TypeScript support with type definitions for all exports:
 
 ```typescript
 import type {
+  ApiKey,
+  CreateApiKeyOptions,
+  CreatedApiKey,
   GuardDecision,
   GuardMessage,
   GuardContext,
@@ -540,7 +568,7 @@ import type {
 } from 'promptguard-sdk';
 ```
 
-> **Response fields are camelCase, with one deliberate exception.** The SDK's normalized response objects (the `security`, `redteam`, `agent`, and `guard` namespaces) use camelCase field names (e.g. `summary.blockRate`, `result.testName`, `validation.riskScore`) regardless of the snake_case wire format, consistent with `GuardDecision` and `SecurityScanResult`. The **OpenAI-compatible** responses (`chat.completions`, i.e. `ChatCompletionResponse`) are the exception: they intentionally preserve OpenAI's snake_case shape (`choices[].finish_reason`, `usage.prompt_tokens`, …) so they stay drop-in compatible with the `openai` client. Request options are camelCase throughout (`maxTokens`, `targetPreset`), including `GuardContext` (`chainName`, `agentId`, `sessionId`, `toolCalls`).
+> **Response fields are camelCase, with one deliberate exception.** The SDK's normalized response objects (the `security`, `redteam`, `agent`, `apiKeys`, and `guard` namespaces) use camelCase field names (e.g. `summary.blockRate`, `result.testName`, `validation.riskScore`) regardless of the snake_case wire format, consistent with `GuardDecision` and `SecurityScanResult`. The **OpenAI-compatible** responses (`chat.completions`, i.e. `ChatCompletionResponse`) are the exception: they intentionally preserve OpenAI's snake_case shape (`choices[].finish_reason`, `usage.prompt_tokens`, …) so they stay drop-in compatible with the `openai` client. Request options are camelCase throughout (`maxTokens`, `targetPreset`), including `GuardContext` (`chainName`, `agentId`, `sessionId`, `toolCalls`).
 
 ## Versioning and support
 

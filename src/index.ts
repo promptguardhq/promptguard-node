@@ -38,8 +38,11 @@ export {
 } from "./auto"
 // Proxy client types (for `import type { ... } from 'promptguard-sdk'`)
 export type {
+  ApiKey,
   ChatCompletionRequest,
   ChatCompletionResponse,
+  CreateApiKeyOptions,
+  CreatedApiKey,
   Message,
   PromptGuardConfig,
   RedactResult,

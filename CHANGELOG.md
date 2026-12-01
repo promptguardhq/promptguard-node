@@ -13,6 +13,13 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+### Added
+
+- **`pg.apiKeys`**: list, create and delete API keys in the organization your
+  key acts in, with a key that holds `keys:read` or `keys:write`. `create` names
+  its scopes, and is never retried: a create whose answer was lost may have made
+  a key nobody holds.
+
 ## [2.6.1] - 2026-11-16
 
 ### Fixed

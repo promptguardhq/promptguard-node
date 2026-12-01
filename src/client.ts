@@ -200,6 +200,105 @@ function toRedTeamSummary(w: RedTeamSummaryWire): RedTeamSummary {
   }
 }
 
+/** An API key as it is listed: never its secret. */
+export interface ApiKey {
+  id: string
+  name: string
+  prefix: string
+  projectId: string | null
+  projectName: string | null
+  permissions: string[]
+  isActive: boolean
+  lastUsedAt: string | null
+  expiresAt: string | null
+  createdAt: string
+  monthlyRequestCap: number | null
+  requestsThisMonth: number
+}
+
+/** An API key just created. `key` is its secret, returned this once. */
+export interface CreatedApiKey {
+  key: string
+  id: string
+  name: string
+  prefix: string
+  projectId: string
+  projectName: string
+  organizationId: string
+  organizationName: string | null
+  permissions: string[]
+  expiresAt: string | null
+}
+
+export interface CreateApiKeyOptions {
+  /** What the key may reach, such as `["scan:write", "proxy:write"]`. */
+  permissions: string[]
+  /** Defaults to the calling key's project. */
+  projectId?: string
+  expiresAt?: Date | string
+  monthlyRequestCap?: number
+}
+
+interface ApiKeyWire {
+  id: string
+  name: string
+  prefix: string
+  project_id: string | null
+  project_name: string | null
+  permissions: string[]
+  is_active: boolean
+  last_used_at: string | null
+  expires_at?: string | null
+  created_at: string
+  monthly_request_cap?: number | null
+  requests_this_month?: number
+}
+
+interface CreatedApiKeyWire {
+  key: string
+  id: string
+  name: string
+  prefix: string
+  project_id: string
+  project_name: string
+  organization_id: string
+  organization_name: string | null
+  permissions: string[]
+  expires_at: string | null
+}
+
+function toApiKey(w: ApiKeyWire): ApiKey {
+  return {
+    id: w.id,
+    name: w.name,
+    prefix: w.prefix,
+    projectId: w.project_id,
+    projectName: w.project_name,
+    permissions: w.permissions,
+    isActive: w.is_active,
+    lastUsedAt: w.last_used_at,
+    expiresAt: w.expires_at ?? null,
+    createdAt: w.created_at,
+    monthlyRequestCap: w.monthly_request_cap ?? null,
+    requestsThisMonth: w.requests_this_month ?? 0,
+  }
+}
+
+function toCreatedApiKey(w: CreatedApiKeyWire): CreatedApiKey {
+  return {
+    key: w.key,
+    id: w.id,
+    name: w.name,
+    prefix: w.prefix,
+    projectId: w.project_id,
+    projectName: w.project_name,
+    organizationId: w.organization_id,
+    organizationName: w.organization_name,
+    permissions: w.permissions,
+    expiresAt: w.expires_at,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Namespace classes
 // ---------------------------------------------------------------------------
@@ -399,6 +498,65 @@ class RedTeam {
   }
 }
 
+/**
+ * Manage API keys, in the organization the client's own key acts in.
+ *
+ * Needs a key with `keys:read` to list and `keys:write` to create and delete. A
+ * key creates only keys within its own scopes, expiry and caps. For a first
+ * key, use `promptguard key create` in the CLI: an SDK has no browser to ask
+ * you in.
+ */
+class ApiKeys {
+  private client: PromptGuard
+
+  constructor(client: PromptGuard) {
+    this.client = client
+  }
+
+  /** The keys you created in this organization. Never their secrets. */
+  async list(): Promise<ApiKey[]> {
+    const raw = await this.client.request<ApiKeyWire[]>("GET", "/api-keys")
+    return raw.map(toApiKey)
+  }
+
+  /**
+   * Create a key. Its secret is `key`, returned this once.
+   *
+   * Never retried: a create whose answer was lost may have made a key, and a
+   * second one would leave the first with nobody holding it.
+   */
+  async create(name: string, options: CreateApiKeyOptions): Promise<CreatedApiKey> {
+    // The API reads no permissions as full access, until 2027-02-06. A key
+    // made from code names what it may reach.
+    if (!options?.permissions?.length) {
+      throw new PromptGuardError(
+        "permissions must name at least one scope, such as ['scan:write', 'proxy:write']",
+        "missing_permissions",
+        400,
+      )
+    }
+    const { permissions, projectId, expiresAt, monthlyRequestCap } = options
+    const raw = await this.client.request<CreatedApiKeyWire>(
+      "POST",
+      "/api-keys",
+      {
+        name,
+        permissions,
+        project_id: projectId,
+        expires_at: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt,
+        monthly_request_cap: monthlyRequestCap,
+      },
+      { retry: false },
+    )
+    return toCreatedApiKey(raw)
+  }
+
+  /** Delete a key. It stops working at once. */
+  async delete(keyId: string): Promise<void> {
+    await this.client.request("DELETE", `/api-keys/${encodeURIComponent(keyId)}`)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // PromptGuard client
 // ---------------------------------------------------------------------------
@@ -410,6 +568,7 @@ export class PromptGuard {
   security: Security
   agent: Agent
   redteam: RedTeam
+  apiKeys: ApiKeys
 
   constructor(config: PromptGuardConfig) {
     const { apiKey, baseUrl } = resolveCredentials(config.apiKey, config.baseUrl, PROXY_BASE_URL)
@@ -428,6 +587,7 @@ export class PromptGuard {
     this.security = new Security(this)
     this.agent = new Agent(this)
     this.redteam = new RedTeam(this)
+    this.apiKeys = new ApiKeys(this)
   }
 
   /**
@@ -443,11 +603,17 @@ export class PromptGuard {
     return this.config.baseUrl
   }
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    options: { retry?: boolean } = {},
+  ): Promise<T> {
     const url = buildRequestUrl(this.config.baseUrl, path)
     let lastError: Error | undefined
+    const maxRetries = options.retry === false ? 0 : this.config.maxRetries
 
-    for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         const response = await fetch(url, {
           method,
@@ -461,7 +627,7 @@ export class PromptGuard {
           signal: AbortSignal.timeout(this.config.timeout),
         })
 
-        if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < this.config.maxRetries) {
+        if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxRetries) {
           // Consume the body so undici can release the connection back to
           // the keep-alive pool instead of leaking it per retried attempt.
           await response.body?.cancel().catch(() => {})
@@ -508,6 +674,8 @@ export class PromptGuard {
           )
         }
 
+        if (response.status === 204) return undefined as T
+
         try {
           return (await response.json()) as T
         } catch {
@@ -519,7 +687,7 @@ export class PromptGuard {
             "invalid_response_body",
             response.status,
           )
-          if (attempt < this.config.maxRetries) {
+          if (attempt < maxRetries) {
             await new Promise((r) =>
               setTimeout(r, computeRetryDelayMs(this.config.retryDelay, attempt)),
             )
@@ -534,7 +702,7 @@ export class PromptGuard {
         // immediately instead of burning the full backoff schedule.
         if (!isRetryableNetworkError(err)) throw err
         lastError = err as Error
-        if (attempt < this.config.maxRetries) {
+        if (attempt < maxRetries) {
           // Mirror the status-code retry path: exponential backoff plus
           // jitter so concurrent clients don't retry in lockstep.
           await new Promise((r) =>
