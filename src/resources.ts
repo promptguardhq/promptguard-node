@@ -9,9 +9,18 @@
  */
 
 import type { ApiOptions } from "./client"
-import type { GuardrailsConfig } from "./generated/api-types"
+import type {
+  GuardrailsConfig,
+  ManifestFinding,
+  McpOtherServer,
+  McpTool,
+  OverlayDelta,
+  OverlayWarningOut,
+  SampleSource,
+  ToolHash,
+} from "./generated/api-types"
 
-export type { GuardrailsConfig } from "./generated/api-types"
+export type { GuardrailsConfig, OverlayDelta } from "./generated/api-types"
 
 /** The part of the client a resource needs. */
 export interface ApiCaller {
@@ -56,6 +65,15 @@ export interface Project {
   createdAt: string
 }
 
+export interface CreateProjectParams {
+  name: string
+  description?: string
+  /** What happens when detection itself fails: forward, or refuse with 503. */
+  failMode?: "open" | "closed"
+  useCase?: string
+  strictnessLevel?: "strict" | "moderate" | "permissive"
+}
+
 export class Projects {
   constructor(private readonly client: ApiCaller) {}
 
@@ -68,6 +86,26 @@ export class Projects {
   /** One project. Needs `projects:read`. */
   async get(projectId: string): Promise<Project> {
     return camelized(await this.client.api("GET", projectPath(projectId)))
+  }
+
+  /** Create a project in the key's Organization. Needs `projects:write`. */
+  async create(params: CreateProjectParams): Promise<Project> {
+    return camelized(
+      await this.client.api("POST", "/projects", {
+        json: {
+          name: params.name,
+          description: params.description,
+          fail_mode: params.failMode,
+          use_case: params.useCase,
+          strictness_level: params.strictnessLevel,
+        },
+      }),
+    )
+  }
+
+  /** Delete a project. Needs `projects:write`. */
+  async delete(projectId: string): Promise<void> {
+    await this.client.api("DELETE", projectPath(projectId))
   }
 }
 
@@ -88,6 +126,20 @@ export class Guardrails {
       `${projectPath(projectId)}/guardrails`,
     )
     return guardrails
+  }
+
+  /**
+   * Replace a project's whole guardrail configuration, and return the one now
+   * in effect: send what {@link get} returned with your change made to it.
+   * Needs `policies:write`.
+   */
+  async update(projectId: string, guardrails: GuardrailsConfig): Promise<GuardrailsConfig> {
+    const updated = await this.client.api<{ guardrails: GuardrailsConfig }>(
+      "PUT",
+      `${projectPath(projectId)}/guardrails`,
+      { json: { guardrails } },
+    )
+    return updated.guardrails
   }
 }
 
@@ -264,5 +316,145 @@ export class Alerts extends Export<SecurityEvent> {
 export class AuditEvents extends Export<AuditEvent> {
   constructor(client: ApiCaller) {
     super(client, "/audit-events")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Overlays
+// ---------------------------------------------------------------------------
+
+export interface OverlayPreviewParams {
+  /** The change, as the API writes it (snake_case). */
+  delta: OverlayDelta
+  /**
+   * The traffic to try it on. The hosted API has no built-in corpus, so pass
+   * `{ kind: "inline", texts: [...] }`.
+   */
+  sample?: SampleSource
+  /** Examples returned per kind of difference, 1 to 50. Default: 5. */
+  maxExamples?: number
+  projectId?: string
+}
+
+export interface OverlayApplyParams {
+  name: string
+  /** The change, as the API writes it (snake_case). */
+  delta: OverlayDelta
+  projectId?: string
+  /**
+   * Apply even though the overlay weakens protection. Without it the API
+   * refuses with `overlay_loosens_core_detectors` (409) and names each change
+   * in the error body's `warnings`.
+   */
+  acknowledgeLoosening?: boolean
+}
+
+export interface OverlayDivergence {
+  textPreview: string
+  category: string
+  baseDecision: string
+  baseConfidence: number
+  candidateDecision: string
+  candidateConfidence: number
+  divergence: string
+}
+
+export interface OverlayPreview {
+  total: number
+  /** Keyed by kind of difference, such as `would_block`. */
+  counts: Record<string, number>
+  blockedBase: number
+  blockedCandidate: number
+  warnings: OverlayWarningOut[]
+  /** Keyed like `counts`. */
+  examples: Record<string, OverlayDivergence[]>
+}
+
+export interface Overlay {
+  id: string
+  name: string
+  version: number
+  status: string
+  projectId: string | null
+  warnings: OverlayWarningOut[]
+}
+
+export class Overlays {
+  constructor(private readonly client: ApiCaller) {}
+
+  /** Try an overlay on sample traffic; changes nothing. Needs `policies:write`. */
+  async preview(params: OverlayPreviewParams): Promise<OverlayPreview> {
+    const report = await this.client.api<Wire & { examples?: Record<string, unknown[]> }>(
+      "POST",
+      "/overlays/preview",
+      {
+        json: {
+          delta: params.delta,
+          sample: params.sample,
+          max_examples: params.maxExamples,
+          project_id: params.projectId,
+        },
+      },
+    )
+    const examples = Object.entries(report.examples ?? {}).map(([kind, items]) => [
+      kind,
+      items.map((item) => camelized<OverlayDivergence>(item)),
+    ])
+    return camelized<OverlayPreview>({ ...report, examples: Object.fromEntries(examples) })
+  }
+
+  /** Put an overlay in force as a new version. Needs `policies:write`. */
+  async apply(params: OverlayApplyParams): Promise<Overlay> {
+    return camelized(
+      await this.client.api("POST", "/overlays/apply", {
+        json: {
+          name: params.name,
+          delta: params.delta,
+          project_id: params.projectId,
+          acknowledge_loosening: params.acknowledgeLoosening,
+        },
+      }),
+    )
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MCP
+// ---------------------------------------------------------------------------
+
+export interface ManifestScanParams {
+  /** The server's `tools/list` result, as the server returned it. */
+  tools: ReadonlyArray<McpTool | (McpTool & Record<string, unknown>)>
+  /** The `sha256` an earlier scan returned, to learn whether the list changed. */
+  pin?: string
+  /** The agent's other MCP servers, to find tool names that shadow theirs. */
+  otherServers?: ReadonlyArray<McpOtherServer>
+}
+
+export interface ManifestScanResult {
+  /** This tool list's pin: send it as `pin` on the next scan. */
+  sha256: string
+  /** False when a finding is `high`, or the scan is incomplete. */
+  ok: boolean
+  findings: ManifestFinding[]
+  tools: ToolHash[]
+  incomplete: boolean
+  /** Names of the tools the scan did not reach. */
+  unscannedTools: string[]
+}
+
+export class Mcp {
+  constructor(private readonly client: ApiCaller) {}
+
+  /**
+   * Scan an MCP server's tool list for poisoned descriptions and pin it.
+   * Counts one request against the plan. Needs `scan:write`.
+   */
+  async scanManifest(params: ManifestScanParams): Promise<ManifestScanResult> {
+    return camelized(
+      await this.client.api("POST", "/mcp/manifest-scan", {
+        json: { tools: params.tools, pin: params.pin, other_servers: params.otherServers },
+      }),
+    )
   }
 }

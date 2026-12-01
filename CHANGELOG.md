@@ -38,6 +38,10 @@ survives three releases is a changelog nobody is maintaining.
   `client.usage.stats()`, and `client.events`, `client.alerts` and
   `client.auditEvents` with `.list(filters)` and `.iter(filters)`, which
   follows the cursor. The last three need a SIEM export key.
+- **Change them:** `client.projects.create()` / `.delete(id)`,
+  `client.guardrails.update(projectId, config)`, `client.overlays.preview()` /
+  `.apply()`, and `client.mcp.scanManifest()`. A create or an apply is not
+  repeated after a failure that may have carried it out.
 
 ### Fixed
 

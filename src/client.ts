@@ -13,7 +13,16 @@ import {
   webUrl,
 } from "./error-body"
 import { DEFAULT_BASE_URL, resolveCredentials } from "./resolve"
-import { Alerts, AuditEvents, Events, Guardrails, Projects, Usage } from "./resources"
+import {
+  Alerts,
+  AuditEvents,
+  Events,
+  Guardrails,
+  Mcp,
+  Overlays,
+  Projects,
+  Usage,
+} from "./resources"
 import {
   computeRetryDelayMs,
   isRetryableNetworkError,
@@ -448,6 +457,10 @@ export class PromptGuard {
   readonly alerts: Alerts
   /** The audit trail. Needs a SIEM export key. */
   readonly auditEvents: AuditEvents
+  /** Policy overlays: preview a change, then apply it. */
+  readonly overlays: Overlays
+  /** MCP server tool lists. */
+  readonly mcp: Mcp
 
   constructor(config: PromptGuardConfig) {
     const { apiKey, baseUrl } = resolveCredentials(config.apiKey, config.baseUrl, PROXY_BASE_URL)
@@ -472,6 +485,8 @@ export class PromptGuard {
     this.events = new Events(this)
     this.alerts = new Alerts(this)
     this.auditEvents = new AuditEvents(this)
+    this.overlays = new Overlays(this)
+    this.mcp = new Mcp(this)
   }
 
   /**
@@ -658,7 +673,7 @@ export class PromptGuardError extends Error implements ApiErrorInfo {
    * Machine-readable error code. Server-forwarded codes pass through verbatim
    * (their own casing). Codes minted by the SDK itself use lower_snake_case:
    * `missing_api_key`, `streaming_not_supported`, `invalid_response_body`,
-   * `max_retries`, `invalid_path`, `invalid_argument`, `unexpected_redirect`, and the
+   * `max_retries`, `invalid_path`, `unexpected_redirect`, and the
    * fallback `unknown`.
    */
   code: string

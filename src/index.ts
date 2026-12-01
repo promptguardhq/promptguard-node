@@ -81,9 +81,18 @@ export { getLogLevel, type LogLevel, setLogLevel } from "./logger"
 // Management resources
 export type {
   AuditEvent,
+  CreateProjectParams,
   ExportFilters,
   ExportPage,
   GuardrailsConfig,
+  ManifestScanParams,
+  ManifestScanResult,
+  Overlay,
+  OverlayApplyParams,
+  OverlayDelta,
+  OverlayDivergence,
+  OverlayPreview,
+  OverlayPreviewParams,
   Project,
   SecurityEvent,
   UsageStats,
