@@ -7,7 +7,13 @@
  */
 
 import { buildRequestUrl, eventPageUrl } from "./client"
-import { errorCode, parseErrorBody } from "./error-body"
+import {
+  type ApiErrorDetail,
+  type ApiErrorInfo,
+  assignErrorInfo,
+  parseApiError,
+  parseErrorBody,
+} from "./error-body"
 import { DEFAULT_BASE_URL } from "./resolve"
 import {
   computeRetryDelayMs,
@@ -271,13 +277,45 @@ export class GuardDecision {
 // Errors
 // ---------------------------------------------------------------------------
 
-export class GuardApiError extends Error {
+export class GuardApiError extends Error implements ApiErrorInfo {
   readonly statusCode?: number
+  /** The API's machine-readable error code, when it answered with one. */
+  readonly code?: string
+  /** The error's broad category, such as `quota_exceeded`. */
+  readonly type?: string
+  /** The docs page for this error's code. */
+  docUrl?: string
+  /** On `invalid_request`, one entry per field that failed validation. */
+  details?: ApiErrorDetail[]
+  /** The field or header at fault, such as `messages.0.role`. */
+  param?: string
+  /** Quote it to support: `X-Request-ID`, else the body's `error_id`. */
+  requestId?: string
+  /** Seconds to wait, as the server said it; often days for a spent quota. */
+  retryAfter?: number
+  /** When a spent allowance resets, ISO 8601. */
+  resetsAt?: string
+  /** Where to reactivate an inactive subscription. */
+  reactivateUrl?: string
+  /** Where to turn on usage beyond the plan, on plans that sell it. */
+  onDemandUrl?: string
+  /**
+   * The response body as parsed JSON, for a field this class does not name.
+   * Not enumerable: it can echo content, so printing the error leaves it out.
+   */
+  body?: unknown
 
-  constructor(message: string, statusCode?: number) {
+  constructor(
+    message: string,
+    statusCode?: number,
+    extra?: ApiErrorInfo & { code?: string; type?: string },
+  ) {
     super(message)
     this.name = "GuardApiError"
     this.statusCode = statusCode
+    this.code = extra?.code
+    this.type = extra?.type
+    assignErrorInfo(this, extra)
   }
 
   /**
@@ -460,8 +498,8 @@ export class GuardClient {
         // The body comes first: its code decides whether a retry can help.
         // Reading it also releases the connection to the keep-alive pool.
         const text = await resp.text().catch(() => "")
-        const code = errorCode(parseErrorBody(text))
-        if (attempt < this.maxRetries && isRetryableResponse(resp.status, code)) {
+        const info = parseApiError(parseErrorBody(text), resp)
+        if (attempt < this.maxRetries && isRetryableResponse(resp.status, info.code)) {
           const retryAfterMs = parseRetryAfterMs(resp.headers?.get?.("retry-after"))
           await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs))
           continue
@@ -469,6 +507,7 @@ export class GuardClient {
         throw new GuardApiError(
           `Guard API returned ${resp.status}: ${text.slice(0, 200)}`,
           resp.status,
+          info,
         )
       }
 

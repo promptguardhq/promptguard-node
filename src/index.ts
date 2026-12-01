@@ -50,6 +50,8 @@ export type {
 } from "./client"
 // Proxy client
 export { PromptGuard, PromptGuardError } from "./client"
+// What both API error classes carry
+export type { ApiErrorDetail, ApiErrorInfo } from "./error-body"
 // Guard client (standalone scanning)
 export {
   GuardApiError,

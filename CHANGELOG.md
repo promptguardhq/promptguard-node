@@ -20,6 +20,12 @@ survives three releases is a changelog nobody is maintaining.
   `detectorsAgreeing`, `billedTokens` and `entitlement` when the Guard API
   sends them, and `raw`, the response as sent. An `allow` with a non-empty
   `unscanned` is not a clean bill: those parts were never read.
+- **Errors carry what the API said.** `PromptGuardError` and `GuardApiError`
+  have `docUrl`, `details`, `param` (the field at fault), `requestId`,
+  `retryAfter` in seconds, `resetsAt`, `reactivateUrl`, `onDemandUrl` and
+  `body`; `GuardApiError` also has `code` and `type`. A refusal that carries
+  its code at the top level of the body (`overlay_loosens_core_detectors`) is
+  no longer reported as `unknown`.
 
 ### Fixed
 

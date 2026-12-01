@@ -3,7 +3,14 @@
  * security scanning, retry logic, and namespace helpers.
  */
 
-import { errorCode } from "./error-body"
+import {
+  type ApiErrorDetail,
+  type ApiErrorInfo,
+  assignErrorInfo,
+  errorCode,
+  parseApiError,
+  webUrl,
+} from "./error-body"
 import { DEFAULT_BASE_URL, resolveCredentials } from "./resolve"
 import {
   computeRetryDelayMs,
@@ -477,37 +484,14 @@ export class PromptGuard {
             await new Promise((r) => setTimeout(r, delay))
             continue
           }
-          const errorBody = (parsedBody ?? {}) as {
-            error?: {
-              message?: string
-              code?: string
-              type?: string
-              upgrade_url?: string
-              current_plan?: string
-              requests_used?: number
-              requests_limit?: number
-              dashboard_url?: string | null
-            }
-          }
-          const err = errorBody.error
+          const { message, code, ...info } = parseApiError(parsedBody, response)
           throw new PromptGuardError(
-            err?.message || "Request failed",
+            message || "Request failed",
             // Server-forwarded codes pass through verbatim; SDK-minted codes use
             // lower_snake_case (matching `missing_api_key` and the server style).
-            err?.code || "unknown",
+            code || "unknown",
             response.status,
-            {
-              type: err?.type,
-              upgradeUrl: err?.upgrade_url,
-              currentPlan: err?.current_plan,
-              requestsUsed: err?.requests_used,
-              requestsLimit: err?.requests_limit,
-              // The decided event's page: in the error body, and in a header
-              // on every proxy response that recorded an event.
-              dashboardUrl:
-                eventPageUrl(err?.dashboard_url) ??
-                eventPageUrl(response.headers?.get?.("x-promptguard-dashboard-url")),
-            },
+            info,
           )
         }
 
@@ -555,7 +539,7 @@ export class PromptGuard {
 // Error
 // ---------------------------------------------------------------------------
 
-export class PromptGuardError extends Error {
+export class PromptGuardError extends Error implements ApiErrorInfo {
   /**
    * Machine-readable error code. Server-forwarded codes pass through verbatim
    * (their own casing). Codes minted by the SDK itself use lower_snake_case:
@@ -574,12 +558,33 @@ export class PromptGuardError extends Error {
    * block names the event that blocked it), or `null` when it named none.
    */
   dashboardUrl: string | null
+  /** The docs page for this error's code. */
+  docUrl?: string
+  /** On `invalid_request`, one entry per field that failed validation. */
+  details?: ApiErrorDetail[]
+  /** The field or header at fault, such as `messages.0.role`. */
+  param?: string
+  /** Quote it to support: `X-Request-ID`, else the body's `error_id`. */
+  requestId?: string
+  /** Seconds to wait, as the server said it; often days for a spent quota. */
+  retryAfter?: number
+  /** When a spent allowance resets, ISO 8601. */
+  resetsAt?: string
+  /** Where to reactivate an inactive subscription. */
+  reactivateUrl?: string
+  /** Where to turn on usage beyond the plan, on plans that sell it. */
+  onDemandUrl?: string
+  /**
+   * The response body as parsed JSON, for a field this class does not name.
+   * Not enumerable: it can echo content, so printing the error leaves it out.
+   */
+  body?: unknown
 
   constructor(
     message: string,
     code: string,
     statusCode: number,
-    extra?: {
+    extra?: ApiErrorInfo & {
       type?: string
       upgradeUrl?: string
       currentPlan?: string
@@ -600,6 +605,7 @@ export class PromptGuardError extends Error {
     this.requestsUsed = extra?.requestsUsed
     this.requestsLimit = extra?.requestsLimit
     this.dashboardUrl = extra?.dashboardUrl ?? null
+    assignErrorInfo(this, extra)
   }
 }
 
@@ -610,11 +616,5 @@ export class PromptGuardError extends Error {
  * as a link.
  */
 export function eventPageUrl(value: unknown): string | null {
-  if (typeof value !== "string" || value === "") return null
-  try {
-    const { protocol } = new URL(value)
-    return protocol === "https:" || protocol === "http:" ? value : null
-  } catch {
-    return null
-  }
+  return webUrl(value) ?? null
 }
