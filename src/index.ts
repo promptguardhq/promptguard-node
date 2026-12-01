@@ -58,12 +58,17 @@ export {
   type GuardContext,
   type GuardContextWire,
   GuardDecision,
+  type GuardEntitlement,
+  type GuardEntitlementWire,
   type GuardMessage,
   type GuardRequestBody,
   type GuardResponseBody,
   PromptGuardBlockedError,
   type ScanOptions,
+  type SkippedMatch,
   type ThreatDetail,
+  type UnavailableCheck,
+  type UnscannedPart,
 } from "./guard"
 // Framework integrations (re-exported for convenience)
 export { PromptGuardCallbackHandler } from "./integrations/langchain"

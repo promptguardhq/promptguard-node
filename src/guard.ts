@@ -98,6 +98,48 @@ export interface ThreatDetail {
   details: string
 }
 
+/** One part of the content the scan could not read, and why. */
+export interface UnscannedPart {
+  /** Position within the list the reason names; `-1` when it has none. */
+  index: number
+  /** Stable machine-readable code, such as `url_only` or `too_large`. */
+  reason: string
+  detail: string
+}
+
+/** A detector this scan would have run but the deployment cannot. */
+export interface UnavailableCheck {
+  detector: string
+  reason: string
+}
+
+/** A match deliberately left unredacted. */
+export interface SkippedMatch {
+  type: string
+  reason: string
+}
+
+/** What the account is entitled to, when the scan was answered. */
+export interface GuardEntitlement {
+  plan: string
+  seats: number
+  scansUsed: number
+  scanAllowance: number
+  /** `full` or `redact_only`; treat any other value as unknown. */
+  mode: string
+  /** ISO 8601, UTC. */
+  asOf: string
+}
+
+export interface GuardEntitlementWire {
+  plan: string
+  seats: number
+  scans_used: number
+  scan_allowance: number
+  mode: string
+  as_of: string
+}
+
 export interface GuardResponseBody {
   decision: "allow" | "block" | "redact"
   event_id: string
@@ -111,6 +153,15 @@ export interface GuardResponseBody {
   redacted_messages?: GuardMessage[]
   threats: ThreatDetail[]
   latency_ms: number
+  reason?: string | null
+  flagged?: boolean
+  unscanned?: UnscannedPart[] | null
+  unavailable?: UnavailableCheck[] | null
+  skipped?: SkippedMatch[] | null
+  basis?: string | null
+  detectors_agreeing?: number
+  billed_tokens?: number
+  entitlement?: GuardEntitlementWire | null
 }
 
 // ---------------------------------------------------------------------------
@@ -118,6 +169,18 @@ export interface GuardResponseBody {
 // ---------------------------------------------------------------------------
 
 const VALID_DECISIONS = new Set(["allow", "block", "redact"])
+
+function toEntitlement(wire: GuardEntitlementWire | null | undefined): GuardEntitlement | null {
+  if (!wire) return null
+  return {
+    plan: wire.plan,
+    seats: wire.seats,
+    scansUsed: wire.scans_used,
+    scanAllowance: wire.scan_allowance,
+    mode: wire.mode,
+    asOf: wire.as_of,
+  }
+}
 
 export class GuardDecision {
   readonly decision: string
@@ -133,6 +196,33 @@ export class GuardDecision {
   readonly redactedMessages?: GuardMessage[]
   readonly threats: ThreatDetail[]
   readonly latencyMs: number
+  /** Why it was decided, in the words the event records. May quote content. */
+  readonly reason?: string
+  /** A finding was reported and not enforced; `decision` can still be `allow`. */
+  readonly flagged: boolean
+  /**
+   * Parts that were never read. An `allow` with a non-empty `unscanned` does
+   * NOT mean the content is clean: these parts were not looked at. Empty when
+   * the Engine predates the field (then `raw` has no `unscanned` either).
+   */
+  readonly unscanned: UnscannedPart[]
+  /**
+   * Detectors that could not run. An `allow` with a non-empty `unavailable`
+   * does not mean every check passed.
+   */
+  readonly unavailable: UnavailableCheck[]
+  /** Matches deliberately left in the text. */
+  readonly skipped: SkippedMatch[]
+  /** On a block, what it rests on: `secret`, `organisation_rule` or `detectors`. */
+  readonly basis?: string
+  /** On a block, how many independent detectors found the deciding threat. */
+  readonly detectorsAgreeing?: number
+  /** Tokens of content this call scanned. */
+  readonly billedTokens?: number
+  /** `null` means unknown, never "not entitled". */
+  readonly entitlement: GuardEntitlement | null
+  /** The response as sent (snake_case), fields newer than this SDK included. */
+  readonly raw: Partial<GuardResponseBody>
 
   /**
    * @throws {GuardApiError} when `data.decision` is missing or not one of
@@ -154,6 +244,16 @@ export class GuardDecision {
     this.redactedMessages = data.redacted_messages
     this.threats = data.threats ?? []
     this.latencyMs = data.latency_ms ?? 0
+    this.reason = data.reason ?? undefined
+    this.flagged = data.flagged ?? false
+    this.unscanned = data.unscanned ?? []
+    this.unavailable = data.unavailable ?? []
+    this.skipped = data.skipped ?? []
+    this.basis = data.basis ?? undefined
+    this.detectorsAgreeing = data.detectors_agreeing ?? undefined
+    this.billedTokens = data.billed_tokens ?? undefined
+    this.entitlement = toEntitlement(data.entitlement)
+    this.raw = data
   }
 
   get blocked(): boolean {

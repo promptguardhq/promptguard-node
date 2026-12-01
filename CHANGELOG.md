@@ -13,6 +13,14 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+### Added
+
+- **A decision says what was not scanned.** `GuardDecision` carries
+  `unscanned`, `unavailable`, `skipped`, `reason`, `flagged`, `basis`,
+  `detectorsAgreeing`, `billedTokens` and `entitlement` when the Guard API
+  sends them, and `raw`, the response as sent. An `allow` with a non-empty
+  `unscanned` is not a clean bill: those parts were never read.
+
 ### Fixed
 
 - **A spent quota is reported at once instead of after about three minutes.**
