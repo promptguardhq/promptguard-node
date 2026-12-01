@@ -407,7 +407,7 @@ Because auto-instrumentation (`init()`) and the framework integrations all scan 
 init({ apiKey: 'pg_live_xxx', maxRetries: 3, retryDelay: 500 });
 ```
 
-Retries use exponential backoff starting from `retryDelay`, with jitter so concurrent clients don't retry in lockstep. A server-provided `Retry-After` header is honored but clamped to 60 seconds. Only transient errors (network timeouts, 429/5xx responses) are retried; client errors (4xx) fail immediately.
+Retries use exponential backoff starting from `retryDelay`, with jitter so concurrent clients don't retry in lockstep. A server-provided `Retry-After` header is honored but clamped to 60 seconds. Only transient errors (network timeouts, 429/5xx responses) are retried; client errors (4xx) fail immediately, and so does a refusal no retry can fix, whatever its status: `monthly_quota_exceeded`, `spending_limit_exceeded`, `api_key_request_cap_exceeded`, `subscription_inactive`, `upstream_spend_cap_reached` and `bot_detected`.
 
 > **Enforcement is unchanged by retries.** Retrying only affects *transient* Guard failures (network errors, 429/5xx). A real `block` / `redact` decision is terminal and is never retried, and once retries are exhausted a `GuardApiError` is raised so your existing `failOpen` policy governs, exactly as it would with `maxRetries: 0`. Retries never turn a would-be error into an allow.
 

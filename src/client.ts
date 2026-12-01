@@ -3,12 +3,13 @@
  * security scanning, retry logic, and namespace helpers.
  */
 
+import { errorCode } from "./error-body"
 import { DEFAULT_BASE_URL, resolveCredentials } from "./resolve"
 import {
   computeRetryDelayMs,
   isRetryableNetworkError,
+  isRetryableResponse,
   parseRetryAfterMs,
-  RETRYABLE_STATUS_CODES,
 } from "./retry"
 import { SDK_VERSION } from "./version"
 
@@ -461,20 +462,22 @@ export class PromptGuard {
           signal: AbortSignal.timeout(this.config.timeout),
         })
 
-        if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < this.config.maxRetries) {
-          // Consume the body so undici can release the connection back to
-          // the keep-alive pool instead of leaking it per retried attempt.
-          await response.body?.cancel().catch(() => {})
-          // Honor Retry-After when the server provides one; otherwise use
-          // exponential backoff. Add small jitter to avoid thundering herds.
-          const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"))
-          const delay = computeRetryDelayMs(this.config.retryDelay, attempt, retryAfterMs)
-          await new Promise((r) => setTimeout(r, delay))
-          continue
-        }
-
         if (!response.ok) {
-          const errorBody = (await response.json().catch(() => ({}))) as {
+          // The body comes first: its code decides whether a retry can help.
+          // Reading it also releases the connection to the keep-alive pool.
+          const parsedBody: unknown = await response.json().catch(() => undefined)
+          if (
+            attempt < this.config.maxRetries &&
+            isRetryableResponse(response.status, errorCode(parsedBody))
+          ) {
+            // Honor Retry-After when the server provides one; otherwise use
+            // exponential backoff. Add small jitter to avoid thundering herds.
+            const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"))
+            const delay = computeRetryDelayMs(this.config.retryDelay, attempt, retryAfterMs)
+            await new Promise((r) => setTimeout(r, delay))
+            continue
+          }
+          const errorBody = (parsedBody ?? {}) as {
             error?: {
               message?: string
               code?: string

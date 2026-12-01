@@ -7,12 +7,13 @@
  */
 
 import { buildRequestUrl, eventPageUrl } from "./client"
+import { errorCode, parseErrorBody } from "./error-body"
 import { DEFAULT_BASE_URL } from "./resolve"
 import {
   computeRetryDelayMs,
   isRetryableNetworkError,
+  isRetryableResponse,
   parseRetryAfterMs,
-  RETRYABLE_STATUS_CODES,
 } from "./retry"
 import { SDK_VERSION } from "./version"
 
@@ -355,16 +356,16 @@ export class GuardClient {
         )
       }
 
-      if (RETRYABLE_STATUS_CODES.has(resp.status) && attempt < this.maxRetries) {
-        // Release the connection back to the keep-alive pool before retrying.
-        await resp.body?.cancel().catch(() => {})
-        const retryAfterMs = parseRetryAfterMs(resp.headers?.get?.("retry-after"))
-        await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs))
-        continue
-      }
-
       if (!resp.ok) {
+        // The body comes first: its code decides whether a retry can help.
+        // Reading it also releases the connection to the keep-alive pool.
         const text = await resp.text().catch(() => "")
+        const code = errorCode(parseErrorBody(text))
+        if (attempt < this.maxRetries && isRetryableResponse(resp.status, code)) {
+          const retryAfterMs = parseRetryAfterMs(resp.headers?.get?.("retry-after"))
+          await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs))
+          continue
+        }
         throw new GuardApiError(
           `Guard API returned ${resp.status}: ${text.slice(0, 200)}`,
           resp.status,

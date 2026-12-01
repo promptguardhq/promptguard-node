@@ -13,6 +13,17 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A spent quota is reported at once instead of after about three minutes.**
+  The SDK retried every 429, sleeping up to 60 seconds before each of three
+  retries when the refusal carried a long `Retry-After`. It now reads the
+  error's code first and never retries `monthly_quota_exceeded`,
+  `spending_limit_exceeded`, `api_key_request_cap_exceeded`,
+  `subscription_inactive`, `upstream_spend_cap_reached` or `bot_detected`, in
+  the `PromptGuard` client, `GuardClient`, the framework integrations and
+  auto-instrumentation.
+
 ## [2.6.1] - 2026-11-16
 
 ### Fixed

@@ -223,7 +223,7 @@ describe("Retry logic", () => {
   })
 
   test("consumes the response body before retrying (keep-alive hygiene)", async () => {
-    const cancel = jest.fn().mockResolvedValue(undefined)
+    const readBody = jest.fn().mockResolvedValue({})
     let calls = 0
     global.fetch = jest.fn().mockImplementation(() => {
       calls++
@@ -231,8 +231,7 @@ describe("Retry logic", () => {
         return Promise.resolve({
           ok: false,
           status: 503,
-          body: { cancel },
-          json: () => Promise.resolve({}),
+          json: readBody,
         })
       }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) })
@@ -240,7 +239,7 @@ describe("Retry logic", () => {
     const pg = makeClient({ maxRetries: 1, retryDelay: 1 })
 
     await pg.request("POST", "/test")
-    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(readBody).toHaveBeenCalledTimes(1)
   })
 
   test("honors Retry-After header (delta-seconds)", async () => {
