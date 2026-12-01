@@ -12,24 +12,55 @@
  */
 
 import type {
+  ApiErrorDetail,
+  ApiErrorInfo,
+  ApiOptions,
+  AuditEvent,
   ChatCompletionRequest,
   ChatCompletionResponse,
   CheckStatus,
+  CreateProjectParams,
+  ExportFilters,
+  ExportPage,
   GuardContext,
   GuardDecision,
+  GuardEntitlement,
   GuardMessage,
+  GuardrailsConfig,
   InitOptions,
+  ManifestFinding,
+  ManifestScanParams,
+  ManifestScanResult,
+  McpOtherServer,
+  McpTool,
   Message,
+  Overlay,
+  OverlayApplyParams,
+  OverlayDelta,
+  OverlayDivergence,
+  OverlayPreview,
+  OverlayPreviewParams,
+  OverlayWarning,
+  Project,
   PromptGuardConfig,
+  QueryValue,
   RedactResult,
   RedTeamSummary,
   RedTeamTestResult,
+  SampleSource,
+  SecurityEvent,
   SecurityScanResult,
+  SkippedMatch,
+  ToolHash,
   ToolValidationResult,
+  UnavailableCheck,
+  UnscannedPart,
+  UsageStats,
   VerifyCheck,
   VerifyOptions,
   VerifyReport,
 } from "../src/index"
+import { GuardClient, PromptGuard } from "../src/index"
 
 describe("README TypeScript Support snippet", () => {
   test("every advertised type is a public export (compile-time)", () => {
@@ -131,4 +162,69 @@ describe("README TypeScript Support snippet", () => {
     expect(verifyReport.ok).toBe(true)
     expect(verifyOpts.maxRetries).toBe(1)
   })
+})
+
+// The README's "For agents" snippets, as written (compile-time).
+async function forAgents(messages: GuardMessage[]): Promise<void> {
+  const pg = new PromptGuard()
+  const guard = new GuardClient()
+
+  const [project] = await pg.projects.list()
+  const usage = await pg.usage.stats()
+  console.log(project.name, usage.creditRemainingUsd)
+
+  const guardrails = await pg.guardrails.get(project.id)
+  guardrails.pii_detection = { ...guardrails.pii_detection, mode: "redact" }
+  await pg.guardrails.update(project.id, guardrails)
+
+  const siem = new PromptGuard({ apiKey: process.env.PROMPTGUARD_EXPORT_KEY })
+  for await (const event of siem.events.iter({ since: new Date("2026-11-30") })) {
+    console.log(event.timestamp, event.decision, event.threatType, event.dashboardUrl)
+  }
+
+  await pg.api("GET", "/overlays/active")
+
+  const decision = await guard.scan(messages)
+  if (decision.allowed && (decision.unscanned.length || decision.unavailable.length)) {
+    console.warn("Allowed, but not fully scanned", decision.unscanned, decision.unavailable)
+  }
+}
+
+// Every type a management call takes or returns can be named by a caller.
+type ManagementTypes = [
+  ApiErrorDetail,
+  ApiErrorInfo,
+  ApiOptions,
+  AuditEvent,
+  CreateProjectParams,
+  ExportFilters,
+  ExportPage<SecurityEvent>,
+  GuardEntitlement,
+  GuardrailsConfig,
+  ManifestFinding,
+  ManifestScanParams,
+  ManifestScanResult,
+  McpOtherServer,
+  McpTool,
+  Overlay,
+  OverlayApplyParams,
+  OverlayDelta,
+  OverlayDivergence,
+  OverlayPreview,
+  OverlayPreviewParams,
+  OverlayWarning,
+  Project,
+  QueryValue,
+  SampleSource,
+  SkippedMatch,
+  ToolHash,
+  UnavailableCheck,
+  UnscannedPart,
+  UsageStats,
+]
+
+test("the For agents snippets and the management types compile", () => {
+  const named: ManagementTypes | null = null
+  expect(named).toBeNull()
+  expect(typeof forAgents).toBe("function")
 })

@@ -27,6 +27,8 @@
  * ```
  */
 
+// Values `client.api()` accepts in a query
+export type { QueryValue } from "./api-path"
 // Auto-instrumentation
 export {
   detectedUnpatched,
@@ -85,16 +87,22 @@ export type {
   ExportFilters,
   ExportPage,
   GuardrailsConfig,
+  ManifestFinding,
   ManifestScanParams,
   ManifestScanResult,
+  McpOtherServer,
+  McpTool,
   Overlay,
   OverlayApplyParams,
   OverlayDelta,
   OverlayDivergence,
   OverlayPreview,
   OverlayPreviewParams,
+  OverlayWarning,
   Project,
+  SampleSource,
   SecurityEvent,
+  ToolHash,
   UsageStats,
 } from "./resources"
 // Integration self-check

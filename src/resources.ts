@@ -20,7 +20,18 @@ import type {
   ToolHash,
 } from "./generated/api-types"
 
-export type { GuardrailsConfig, OverlayDelta } from "./generated/api-types"
+export type {
+  GuardrailsConfig,
+  ManifestFinding,
+  McpOtherServer,
+  McpTool,
+  OverlayDelta,
+  SampleSource,
+  ToolHash,
+} from "./generated/api-types"
+
+/** One way an overlay loosens the policy it lands on. */
+export type OverlayWarning = OverlayWarningOut
 
 /** The part of the client a resource needs. */
 export interface ApiCaller {
@@ -365,7 +376,7 @@ export interface OverlayPreview {
   counts: Record<string, number>
   blockedBase: number
   blockedCandidate: number
-  warnings: OverlayWarningOut[]
+  warnings: OverlayWarning[]
   /** Keyed like `counts`. */
   examples: Record<string, OverlayDivergence[]>
 }
@@ -376,7 +387,7 @@ export interface Overlay {
   version: number
   status: string
   projectId: string | null
-  warnings: OverlayWarningOut[]
+  warnings: OverlayWarning[]
 }
 
 export class Overlays {
