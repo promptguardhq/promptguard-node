@@ -15,6 +15,8 @@ import type {
   ApiErrorDetail,
   ApiErrorInfo,
   ApiOptions,
+  Approval,
+  ApprovalWaitOptions,
   AuditEvent,
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -63,8 +65,9 @@ import type {
   VerifyCheck,
   VerifyOptions,
   VerifyReport,
+  WriteOptions,
 } from "../src/index"
-import { GuardClient, PromptGuard } from "../src/index"
+import { GuardClient, PromptGuard, PromptGuardError } from "../src/index"
 
 describe("README TypeScript Support snippet", () => {
   test("every advertised type is a public export (compile-time)", () => {
@@ -187,6 +190,18 @@ async function forAgents(messages: GuardMessage[]): Promise<void> {
   }
 
   await pg.api("GET", "/overlays/active")
+
+  try {
+    await pg.projects.delete(project.id)
+  } catch (error) {
+    if (!(error instanceof PromptGuardError) || !error.approvalId) throw error
+    console.log("Please approve:", error.approvalUrl)
+    const wait: ApprovalWaitOptions = {}
+    const approval: Approval = await pg.approvals.wait(error.approvalId, wait)
+    if (approval.status !== "approved") throw error
+    const write: WriteOptions = { approvalId: approval.id }
+    await pg.projects.delete(project.id, write)
+  }
 
   const items: ScanManyInput[] = ["a document", messages]
   const bulk: ScanManyOptions = { concurrency: 8 }

@@ -24,7 +24,7 @@ export const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504])
 
 /**
  * Codes that share a retryable status but that no retry can fix: each needs a
- * person (a plan, a cap, a payment) or, for `bot_detected`, is what an
+ * person (a plan, a cap, a payment, an approval) or, for `bot_detected`, is what an
  * automatic retry loop caused. They often carry a `Retry-After` of days.
  * The list is the API's own:
  * https://docs.promptguard.co/production/error-handling#error-code-reference
@@ -36,6 +36,9 @@ export const NON_RETRYABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   "subscription_inactive",
   "upstream_spend_cap_reached",
   "bot_detected",
+  // A person approves, then the caller sends the request again itself.
+  "approval_required",
+  "approval_invalid",
 ])
 
 /** Whether an error response is worth retrying, by its status and its code. */
@@ -125,4 +128,19 @@ export function computeRetryDelayMs(
   const backoff = retryDelay * 2 ** attempt
   const base = retryAfterMs ?? backoff
   return base + Math.random() * 0.25 * backoff
+}
+
+/** Wait, or less when `until` aborts. */
+export function sleep(ms: number, until?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (until?.aborted) return resolve()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = () => {
+      clearTimeout(timer)
+      until?.removeEventListener("abort", done)
+      resolve()
+    }
+    timer = setTimeout(done, ms)
+    until?.addEventListener("abort", done)
+  })
 }

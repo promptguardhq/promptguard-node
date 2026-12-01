@@ -40,10 +40,19 @@ export interface ApiCaller {
   api<T>(method: string, path: string, options?: ApiOptions): Promise<T>
 }
 
+/** Options for a write a person may have to approve. */
+export interface WriteOptions {
+  /**
+   * The approval a person gave this exact write, from the `approvalId` of the
+   * `approval_required` error it was refused with.
+   */
+  approvalId?: string
+}
+
 type Wire = Record<string, unknown>
 
 /** Rename an object's own keys to camelCase; values are left as they are. */
-function camelized<T>(wire: unknown): T {
+export function camelized<T>(wire: unknown): T {
   if (typeof wire !== "object" || wire === null || Array.isArray(wire)) return wire as T
   return Object.fromEntries(
     Object.entries(wire).map(([key, value]) => [
@@ -59,7 +68,7 @@ const projectPath = (projectId: string) => `/projects/${segment(projectId)}`
  * One path segment. An empty id is refused by `api()` (it would name the
  * collection), as is one that would leave its place in the path.
  */
-function segment(id: string): string {
+export function segment(id: string): string {
   return encodeURIComponent((id ?? "").trim())
 }
 
@@ -102,7 +111,7 @@ export class Projects {
   }
 
   /** Create a project in the key's Organization. Needs `projects:write`. */
-  async create(params: CreateProjectParams): Promise<Project> {
+  async create(params: CreateProjectParams, options: WriteOptions = {}): Promise<Project> {
     return camelized(
       await this.client.api("POST", "/projects", {
         json: {
@@ -112,13 +121,14 @@ export class Projects {
           use_case: params.useCase,
           strictness_level: params.strictnessLevel,
         },
+        approvalId: options.approvalId,
       }),
     )
   }
 
   /** Delete a project. Needs `projects:write`. */
-  async delete(projectId: string): Promise<void> {
-    await this.client.api("DELETE", projectPath(projectId))
+  async delete(projectId: string, options: WriteOptions = {}): Promise<void> {
+    await this.client.api("DELETE", projectPath(projectId), { approvalId: options.approvalId })
   }
 }
 
@@ -143,8 +153,15 @@ export class Guardrails {
    * in effect. Not a merge: start from `(await get(projectId)).guardrails` and
    * change that. Needs `policies:write`.
    */
-  async update(projectId: string, guardrails: GuardrailsConfig): Promise<GuardrailsResponse> {
-    return this.client.api("PUT", `${projectPath(projectId)}/guardrails`, { json: { guardrails } })
+  async update(
+    projectId: string,
+    guardrails: GuardrailsConfig,
+    options: WriteOptions = {},
+  ): Promise<GuardrailsResponse> {
+    return this.client.api("PUT", `${projectPath(projectId)}/guardrails`, {
+      json: { guardrails },
+      approvalId: options.approvalId,
+    })
   }
 }
 
@@ -409,7 +426,7 @@ export class Overlays {
   }
 
   /** Put an overlay in force as a new version. Needs `policies:write`. */
-  async apply(params: OverlayApplyParams): Promise<Overlay> {
+  async apply(params: OverlayApplyParams, options: WriteOptions = {}): Promise<Overlay> {
     return camelized(
       await this.client.api("POST", "/overlays/apply", {
         json: {
@@ -418,6 +435,7 @@ export class Overlays {
           project_id: params.projectId,
           acknowledge_loosening: params.acknowledgeLoosening,
         },
+        approvalId: options.approvalId,
       }),
     )
   }

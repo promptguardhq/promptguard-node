@@ -25,6 +25,7 @@ import {
   isRetryableResponse,
   NON_RETRYABLE_ERROR_CODES,
   parseRetryAfterMs,
+  sleep,
 } from "./retry"
 import { type BulkResult, MAX_CONCURRENCY, scanAll } from "./scan-many"
 import { SDK_VERSION } from "./version"
@@ -586,7 +587,7 @@ export class GuardClient {
         // Deterministic pre-flight failures can never succeed on retry;
         // only retry genuine transient network dispatch failures.
         if (!bulk && isRetryableNetworkError(err) && attempt < maxRetries) {
-          await this.sleep(computeRetryDelayMs(this.retryDelay, attempt))
+          await sleep(computeRetryDelayMs(this.retryDelay, attempt))
           continue
         }
         throw new GuardApiError(
@@ -613,7 +614,7 @@ export class GuardClient {
           const retryAfterMs = bulk
             ? clampRetryAfterMs(info.retryAfter)
             : parseRetryAfterMs(resp.headers?.get?.("retry-after"))
-          await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs), bulk)
+          await sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs), bulk)
           // A run that stopped during the wait sends nothing more.
           if (!bulk?.aborted) continue
         }
@@ -633,7 +634,7 @@ export class GuardClient {
         body = (await resp.json()) as GuardResponseBody
       } catch {
         if (!bulk && attempt < maxRetries) {
-          await this.sleep(computeRetryDelayMs(this.retryDelay, attempt))
+          await sleep(computeRetryDelayMs(this.retryDelay, attempt))
           continue
         }
         throw new GuardApiError("invalid JSON in Guard response", resp.status)
@@ -646,19 +647,5 @@ export class GuardClient {
 
     // Unreachable in practice: every loop exit above either returns or throws.
     throw new GuardApiError("Guard API unreachable after retries")
-  }
-
-  /** Wait, or less when `until` aborts. */
-  private sleep(ms: number, until?: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      if (until?.aborted) return resolve()
-      const done = () => {
-        clearTimeout(timer)
-        until?.removeEventListener("abort", done)
-        resolve()
-      }
-      const timer = setTimeout(done, ms)
-      until?.addEventListener("abort", done)
-    })
   }
 }

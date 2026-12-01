@@ -29,6 +29,8 @@
 
 // Values `client.api()` accepts in a query
 export type { QueryValue } from "./api-path"
+// Approvals
+export type { Approval, ApprovalWaitOptions } from "./approvals"
 // Auto-instrumentation
 export {
   detectedUnpatched,
@@ -108,6 +110,7 @@ export type {
   SecurityEvent,
   ToolHash,
   UsageStats,
+  WriteOptions,
 } from "./resources"
 // Integration self-check
 export {

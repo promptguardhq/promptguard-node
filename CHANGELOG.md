@@ -15,6 +15,13 @@ survives three releases is a changelog nobody is maintaining.
 
 ### Added
 
+- **Writes a person must approve.** When the API refuses a risky write by a key
+  marked for an agent (`approval_required`), `PromptGuardError` carries
+  `approvalId`, `approvalUrl` and `expiresAt`. `client.approvals.wait(id)` waits
+  for the decision (`.get` and `.cancel` too), and `client.api()`,
+  `projects.create` / `delete`, `guardrails.update` and `overlays.apply` take
+  `approvalId` to send the approved write. Nothing is approved or sent again
+  for you, and neither `approval_required` nor `approval_invalid` is retried.
 - **Scan in bulk: `GuardClient.scanMany(items, { concurrency })`.** Takes an
   iterable or async iterable of strings or message arrays and resolves to
   `{ index, decision?, error? }` per item, in input order. One failure never

@@ -4,6 +4,7 @@
  */
 
 import { apiRootOf, InvalidPath, normalizeApiPath, type QueryValue, withQuery } from "./api-path"
+import { Approvals } from "./approvals"
 import {
   type ApiErrorDetail,
   type ApiErrorInfo,
@@ -12,6 +13,7 @@ import {
   isRedirect,
   parseApiError,
   REDIRECT_MESSAGE,
+  retryAfterSeconds,
   UNEXPECTED_REDIRECT,
   webUrl,
 } from "./error-body"
@@ -31,6 +33,7 @@ import {
   isRetryableNetworkError,
   isRetryableResponse,
   parseRetryAfterMs,
+  sleep,
 } from "./retry"
 import { SDK_VERSION } from "./version"
 
@@ -70,6 +73,13 @@ export interface ApiOptions {
    * retried after a failure that may have carried it out.
    */
   idempotencyKey?: string
+  /**
+   * The approval a person gave this exact request, sent as
+   * `PromptGuard-Approval`. It works once, so a request carrying one is not
+   * repeated after a failure that may have carried it out (unless an
+   * `idempotencyKey` is sent too).
+   */
+  approvalId?: string
 }
 
 /** Methods whose repeat has the effect of one call. */
@@ -320,6 +330,19 @@ export function buildRequestUrl(baseUrl: string, path: string): string {
   return url.toString()
 }
 
+/** A signal that aborts when either does (`AbortSignal.any` needs Node 20.3). */
+function anySignal(timeout: AbortSignal, other: AbortSignal | undefined): AbortSignal {
+  if (!other) return timeout
+  const both = new AbortController()
+  const abort = (from: AbortSignal) => {
+    if (from.aborted) both.abort(from.reason)
+    else from.addEventListener("abort", () => both.abort(from.reason), { once: true })
+  }
+  abort(timeout)
+  abort(other)
+  return both.signal
+}
+
 class ChatCompletions {
   private client: PromptGuard
   constructor(client: PromptGuard) {
@@ -463,6 +486,8 @@ export class PromptGuard {
   readonly auditEvents: AuditEvents
   /** Policy overlays: preview a change, then apply it. */
   readonly overlays: Overlays
+  /** Writes a person must approve: read one, wait for it, cancel it. */
+  readonly approvals: Approvals
   /** MCP server tool lists. */
   readonly mcp: Mcp
 
@@ -491,6 +516,16 @@ export class PromptGuard {
     this.auditEvents = new AuditEvents(this)
     this.overlays = new Overlays(this)
     this.mcp = new Mcp(this)
+    this.approvals = new Approvals(this, async (path, signal) => {
+      let retryAfter: number | undefined
+      const body = await this.send("GET", this.apiUrl(path), {
+        signal,
+        onResponse: (response) => {
+          retryAfter = retryAfterSeconds(response.headers.get("retry-after"))
+        },
+      })
+      return { body, retryAfter }
+    })
   }
 
   /**
@@ -544,18 +579,25 @@ export class PromptGuard {
    */
   async api<T = unknown>(method: string, path: string, options: ApiOptions = {}): Promise<T> {
     const verb = method.toUpperCase()
-    let relative: string
+    const { approvalId, idempotencyKey, json, query } = options
+    return this.send<T>(verb, withQuery(this.apiUrl(path), query), {
+      body: json === undefined ? undefined : JSON.stringify(json),
+      headers: {
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+        ...(approvalId ? { "PromptGuard-Approval": approvalId } : {}),
+      },
+      mayRepeat: Boolean(idempotencyKey) || (REPEATABLE_METHODS.has(verb) && !approvalId),
+    })
+  }
+
+  /** The URL of a path under the API root. */
+  private apiUrl(path: string): string {
     try {
-      relative = normalizeApiPath(path)
+      return buildRequestUrl(this.apiRoot, normalizeApiPath(path))
     } catch (err) {
       if (!(err instanceof InvalidPath)) throw err
       throw new PromptGuardError(`Refused the API path: ${err.message}`, "invalid_path", 0)
     }
-    return this.send<T>(verb, withQuery(buildRequestUrl(this.apiRoot, relative), options.query), {
-      body: options.json === undefined ? undefined : JSON.stringify(options.json),
-      headers: options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
-      mayRepeat: REPEATABLE_METHODS.has(verb) || Boolean(options.idempotencyKey),
-    })
   }
 
   private async send<T>(
@@ -566,6 +608,10 @@ export class PromptGuard {
       headers?: Record<string, string>
       /** Whether to retry when the request may already have been carried out. */
       mayRepeat?: boolean
+      /** Ends the request, and any wait between attempts. */
+      signal?: AbortSignal
+      /** Sees a successful response before its body is read. */
+      onResponse?: (response: Response) => void
     },
   ): Promise<T> {
     const mayRepeat = options.mayRepeat ?? true
@@ -585,7 +631,7 @@ export class PromptGuard {
           body: options.body,
           // fetch would carry X-API-Key along to wherever a redirect points.
           redirect: "manual",
-          signal: AbortSignal.timeout(this.config.timeout),
+          signal: anySignal(AbortSignal.timeout(this.config.timeout), options.signal),
         })
 
         if (!response.ok) {
@@ -601,7 +647,7 @@ export class PromptGuard {
             // exponential backoff. Add small jitter to avoid thundering herds.
             const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"))
             const delay = computeRetryDelayMs(this.config.retryDelay, attempt, retryAfterMs)
-            await new Promise((r) => setTimeout(r, delay))
+            await sleep(delay, options.signal)
             continue
           }
           const { message, code, ...info } = parseApiError(parsedBody, response)
@@ -618,6 +664,7 @@ export class PromptGuard {
           )
         }
 
+        options.onResponse?.(response)
         // No content: there is no body to parse, and nothing to retry.
         if (response.status === 204) return undefined as T
 
@@ -633,9 +680,7 @@ export class PromptGuard {
             response.status,
           )
           if (mayRepeat && attempt < this.config.maxRetries) {
-            await new Promise((r) =>
-              setTimeout(r, computeRetryDelayMs(this.config.retryDelay, attempt)),
-            )
+            await sleep(computeRetryDelayMs(this.config.retryDelay, attempt), options.signal)
             continue
           }
           throw lastError
@@ -645,14 +690,12 @@ export class PromptGuard {
         // Deterministic pre-flight failures (circular JSON body, invalid
         // header value) can never succeed on retry, surface them
         // immediately instead of burning the full backoff schedule.
-        if (!isRetryableNetworkError(err) || !mayRepeat) throw err
+        if (!isRetryableNetworkError(err) || !mayRepeat || options.signal?.aborted) throw err
         lastError = err as Error
         if (attempt < this.config.maxRetries) {
           // Mirror the status-code retry path: exponential backoff plus
           // jitter so concurrent clients don't retry in lockstep.
-          await new Promise((r) =>
-            setTimeout(r, computeRetryDelayMs(this.config.retryDelay, attempt)),
-          )
+          await sleep(computeRetryDelayMs(this.config.retryDelay, attempt), options.signal)
         }
       }
     }
@@ -670,8 +713,8 @@ export class PromptGuardError extends Error implements ApiErrorInfo {
    * Machine-readable error code. Server-forwarded codes pass through verbatim
    * (their own casing). Codes minted by the SDK itself use lower_snake_case:
    * `missing_api_key`, `streaming_not_supported`, `invalid_response_body`,
-   * `max_retries`, `invalid_path`, `unexpected_redirect`, and the
-   * fallback `unknown`.
+   * `max_retries`, `invalid_path`, `unexpected_redirect`, `approval_wait_timeout`,
+   * `approval_wait_aborted`, and the fallback `unknown`.
    */
   code: string
   statusCode: number
@@ -685,6 +728,12 @@ export class PromptGuardError extends Error implements ApiErrorInfo {
    * block names the event that blocked it), or `null` when it named none.
    */
   dashboardUrl: string | null
+  /** On `approval_required`: the approval to wait for and send back. */
+  approvalId?: string
+  /** On `approval_required`: where a person approves or declines. */
+  approvalUrl?: string
+  /** On `approval_required`: when the approval stops waiting, ISO 8601. */
+  expiresAt?: string
   /** The docs page for this error's code. */
   docUrl?: string
   /** On `invalid_request`, one entry per field that failed validation. */
@@ -718,6 +767,9 @@ export class PromptGuardError extends Error implements ApiErrorInfo {
       requestsUsed?: number
       requestsLimit?: number
       dashboardUrl?: string | null
+      approvalId?: string
+      approvalUrl?: string
+      expiresAt?: string
     },
   ) {
     // Keep the human-readable message clean; the machine-readable `code` is
@@ -732,6 +784,9 @@ export class PromptGuardError extends Error implements ApiErrorInfo {
     this.requestsUsed = extra?.requestsUsed
     this.requestsLimit = extra?.requestsLimit
     this.dashboardUrl = extra?.dashboardUrl ?? null
+    this.approvalId = extra?.approvalId
+    this.approvalUrl = extra?.approvalUrl
+    this.expiresAt = extra?.expiresAt
     assignErrorInfo(this, extra)
   }
 }

@@ -522,6 +522,24 @@ const active = await pg.api('GET', '/overlays/active');
 
 The client never sends an `Idempotency-Key` unless you pass `idempotencyKey`. A replay needs the same API key and the identical request (method, path and body): reuse the key only to repeat exactly the call it was first sent with.
 
+**When a person must approve:** a risky write (deleting a project, loosening a guardrail) by a key marked for an agent is refused with `approval_required`. Show `approvalUrl` to your user, wait, and send the same call again with `approvalId`:
+
+```typescript
+import { PromptGuardError } from 'promptguard-sdk';
+
+try {
+  await pg.projects.delete(project.id);
+} catch (error) {
+  if (!(error instanceof PromptGuardError) || !error.approvalId) throw error;
+  console.log('Please approve:', error.approvalUrl);
+  const approval = await pg.approvals.wait(error.approvalId);
+  if (approval.status !== 'approved') throw error;
+  await pg.projects.delete(project.id, { approvalId: approval.id });
+}
+```
+
+An approval covers that exact request, once; a changed or second use is refused with `approval_invalid`. `wait()` only reads: it never approves and never resends. It resolves with whatever was decided, and rejects with `approval_wait_timeout` (after `timeoutMs`, 30 minutes by default) or `approval_wait_aborted` (your `signal`). `approvals.cancel(id)` withdraws the request. `api()`, `projects.create` / `delete`, `guardrails.update` and `overlays.apply` take `approvalId`.
+
 **Was everything scanned?** An `allow` is not always a clean bill. Check what a decision says it did not read:
 
 ```typescript

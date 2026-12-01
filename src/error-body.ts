@@ -85,7 +85,11 @@ export function webUrl(value: unknown): string | undefined {
   }
 }
 
-function retryAfterSeconds(header: string | null | undefined, body: unknown): number | undefined {
+/** Seconds to wait: the `Retry-After` header, else the body's number. */
+export function retryAfterSeconds(
+  header: string | null | undefined,
+  body?: unknown,
+): number | undefined {
   if (header) {
     const seconds = Number(header)
     if (Number.isFinite(seconds) && seconds >= 0) return seconds
@@ -113,6 +117,9 @@ export interface ParsedApiError extends ApiErrorInfo {
   requestsUsed?: number
   requestsLimit?: number
   dashboardUrl?: string
+  approvalId?: string
+  approvalUrl?: string
+  expiresAt?: string
 }
 
 /** Read an error response's parsed body and headers. */
@@ -132,6 +139,9 @@ export function parseApiError(body: unknown, response: HeaderSource): ParsedApiE
     // The decided event's page: in the error body, and in a header on every
     // proxy response that recorded an event.
     dashboardUrl: webUrl(fields.dashboard_url) ?? webUrl(header("x-promptguard-dashboard-url")),
+    approvalId: asString(fields.approval_id),
+    approvalUrl: webUrl(fields.approval_url),
+    expiresAt: asString(fields.expires_at),
     docUrl: webUrl(fields.doc_url),
     details,
     param: paramOf(fields, details),
