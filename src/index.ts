@@ -87,6 +87,7 @@ export type {
   ExportFilters,
   ExportPage,
   GuardrailsConfig,
+  GuardrailsResponse,
   ManifestFinding,
   ManifestScanParams,
   ManifestScanResult,

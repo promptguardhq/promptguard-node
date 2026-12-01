@@ -27,6 +27,7 @@ import type {
   GuardEntitlement,
   GuardMessage,
   GuardrailsConfig,
+  GuardrailsResponse,
   InitOptions,
   ManifestFinding,
   ManifestScanParams,
@@ -173,7 +174,7 @@ async function forAgents(messages: GuardMessage[]): Promise<void> {
   const usage = await pg.usage.stats()
   console.log(project.name, usage.creditRemainingUsd)
 
-  const guardrails = await pg.guardrails.get(project.id)
+  const { guardrails } = await pg.guardrails.get(project.id)
   guardrails.pii_detection = { ...guardrails.pii_detection, mode: "redact" }
   await pg.guardrails.update(project.id, guardrails)
 
@@ -201,6 +202,7 @@ type ManagementTypes = [
   ExportPage<SecurityEvent>,
   GuardEntitlement,
   GuardrailsConfig,
+  GuardrailsResponse,
   ManifestFinding,
   ManifestScanParams,
   ManifestScanResult,

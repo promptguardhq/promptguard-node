@@ -63,8 +63,8 @@ describe("projects", () => {
 test("guardrails.update sends back what get returned", async () => {
   const config = { prompt_injection: { level: "strict" as const }, a_newer_one: { x: 1 } }
   const calls = mockFetch(json(200, { guardrails: config }))
-  const current = await pg.guardrails.get("p1")
-  expect(await pg.guardrails.update("p1", current)).toEqual(config)
+  const { guardrails } = await pg.guardrails.get("p1")
+  expect((await pg.guardrails.update("p1", guardrails)).guardrails).toEqual(config)
   expect(calls[1]).toMatchObject({
     url: `${ROOT}/projects/p1/guardrails`,
     init: { method: "PUT" },

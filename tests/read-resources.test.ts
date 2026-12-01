@@ -62,7 +62,7 @@ describe("projects", () => {
 test("guardrails.get returns the configuration as the API writes it", async () => {
   const guardrails = { pii_detection: { enabled: true, mode: "redact" } }
   const calls = mockFetch(json(200, { guardrails }))
-  expect(await pg.guardrails.get("p1")).toEqual(guardrails)
+  expect(await pg.guardrails.get("p1")).toEqual({ guardrails })
   expect(calls[0].url).toBe(`${ROOT}/projects/p1/guardrails`)
 })
 

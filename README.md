@@ -470,7 +470,7 @@ const usage = await pg.usage.stats();
 console.log(project.name, usage.creditRemainingUsd);
 
 // Change policy: read the whole configuration, change it, send it back.
-const guardrails = await pg.guardrails.get(project.id);
+const { guardrails } = await pg.guardrails.get(project.id);
 guardrails.pii_detection = { ...guardrails.pii_detection, mode: 'redact' };
 await pg.guardrails.update(project.id, guardrails);
 ```

@@ -11,6 +11,7 @@
 import type { ApiOptions } from "./client"
 import type {
   GuardrailsConfig,
+  GuardrailsResponse,
   ManifestFinding,
   McpOtherServer,
   McpTool,
@@ -22,6 +23,7 @@ import type {
 
 export type {
   GuardrailsConfig,
+  GuardrailsResponse,
   ManifestFinding,
   McpOtherServer,
   McpTool,
@@ -128,29 +130,21 @@ export class Guardrails {
   constructor(private readonly client: ApiCaller) {}
 
   /**
-   * A project's effective guardrail configuration, as the API writes it
-   * (snake_case), so it can be stored and sent back. Needs `policies:read`.
+   * A project's effective guardrail configuration, under `guardrails`, as the
+   * API writes it (snake_case), so it can be stored and sent back. Needs
+   * `policies:read`.
    */
-  async get(projectId: string): Promise<GuardrailsConfig> {
-    const { guardrails } = await this.client.api<{ guardrails: GuardrailsConfig }>(
-      "GET",
-      `${projectPath(projectId)}/guardrails`,
-    )
-    return guardrails
+  async get(projectId: string): Promise<GuardrailsResponse> {
+    return this.client.api("GET", `${projectPath(projectId)}/guardrails`)
   }
 
   /**
    * Replace a project's whole guardrail configuration, and return the one now
-   * in effect: send what {@link get} returned with your change made to it.
-   * Needs `policies:write`.
+   * in effect. Not a merge: start from `(await get(projectId)).guardrails` and
+   * change that. Needs `policies:write`.
    */
-  async update(projectId: string, guardrails: GuardrailsConfig): Promise<GuardrailsConfig> {
-    const updated = await this.client.api<{ guardrails: GuardrailsConfig }>(
-      "PUT",
-      `${projectPath(projectId)}/guardrails`,
-      { json: { guardrails } },
-    )
-    return updated.guardrails
+  async update(projectId: string, guardrails: GuardrailsConfig): Promise<GuardrailsResponse> {
+    return this.client.api("PUT", `${projectPath(projectId)}/guardrails`, { json: { guardrails } })
   }
 }
 
