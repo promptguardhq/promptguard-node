@@ -36,7 +36,8 @@ import { SDK_VERSION } from "./version"
 // ---------------------------------------------------------------------------
 
 export interface PromptGuardConfig {
-  apiKey: string
+  /** Default: `PROMPTGUARD_API_KEY`. One of the two is required. */
+  apiKey?: string
   /**
    * API base URL. Defaults to the public PromptGuard proxy
    * (`https://api.promptguard.co/api/v1/proxy`) or `PROMPTGUARD_BASE_URL`.
@@ -462,7 +463,7 @@ export class PromptGuard {
   /** MCP server tool lists. */
   readonly mcp: Mcp
 
-  constructor(config: PromptGuardConfig) {
+  constructor(config: PromptGuardConfig = {}) {
     const { apiKey, baseUrl } = resolveCredentials(config.apiKey, config.baseUrl, PROXY_BASE_URL)
 
     this.config = {

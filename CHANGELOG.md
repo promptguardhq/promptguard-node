@@ -42,6 +42,10 @@ survives three releases is a changelog nobody is maintaining.
   `client.guardrails.update(projectId, config)`, `client.overlays.preview()` /
   `.apply()`, and `client.mcp.scanManifest()`. A create or an apply is not
   repeated after a failure that may have carried it out.
+- **`new PromptGuard()` and `new GuardClient()` need no argument** when
+  `PROMPTGUARD_API_KEY` is set. `GuardClient` now reads it, and
+  `PROMPTGUARD_BASE_URL`, like the rest of the SDK, and refuses to start with
+  `missing_api_key` when it has no key.
 
 ### Fixed
 

@@ -14,7 +14,7 @@ import {
   parseApiError,
   parseErrorBody,
 } from "./error-body"
-import { DEFAULT_BASE_URL } from "./resolve"
+import { resolveCredentials } from "./resolve"
 import {
   computeRetryDelayMs,
   isRetryableNetworkError,
@@ -382,7 +382,9 @@ export class PromptGuardBlockedError extends Error {
 // ---------------------------------------------------------------------------
 
 export interface GuardClientConfig {
-  apiKey: string
+  /** Default: `PROMPTGUARD_API_KEY`. One of the two is required. */
+  apiKey?: string
+  /** Default: `PROMPTGUARD_BASE_URL`, else the public API. */
   baseUrl?: string
   timeout?: number
   /**
@@ -404,11 +406,12 @@ export class GuardClient {
   private readonly maxRetries: number
   private readonly retryDelay: number
 
-  constructor(config: GuardClientConfig) {
-    this.apiKey = config.apiKey
+  constructor(config: GuardClientConfig = {}) {
+    const { apiKey, baseUrl } = resolveCredentials(config.apiKey, config.baseUrl)
+    this.apiKey = apiKey
     // Splice /guard onto the URL path (not string concat) so a base URL
     // carrying a query string or fragment keeps it after the endpoint path.
-    this.guardUrl = buildRequestUrl(config.baseUrl ?? DEFAULT_BASE_URL, "/guard")
+    this.guardUrl = buildRequestUrl(baseUrl, "/guard")
     this.timeout = config.timeout ?? 10_000
     // Clamp to >= 0 so a negative value can never collapse the request loop.
     this.maxRetries = Math.max(0, config.maxRetries ?? 3)
