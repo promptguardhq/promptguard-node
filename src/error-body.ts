@@ -159,3 +159,18 @@ export function assignErrorInfo(target: ApiErrorInfo, info: ApiErrorInfo | undef
   target.onDemandUrl = info?.onDemandUrl
   Object.defineProperty(target, "body", { value: info?.body, enumerable: false, writable: true })
 }
+
+/** The code both clients give a redirect, which neither follows. */
+export const UNEXPECTED_REDIRECT = "unexpected_redirect"
+
+export const REDIRECT_MESSAGE =
+  "The API answered with a redirect, which is not followed because it would send the API key " +
+  "to another address. Check the base URL."
+
+/**
+ * Whether a response is a redirect. Node reports the real 3xx for
+ * `redirect: "manual"`; other runtimes report an opaque one with status 0.
+ */
+export function isRedirect(response: { status: number; type?: string }): boolean {
+  return response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)
+}

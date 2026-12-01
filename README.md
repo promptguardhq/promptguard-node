@@ -505,6 +505,8 @@ for await (const event of siem.events.iter({ since: new Date('2026-11-30') })) {
 const active = await pg.api('GET', '/overlays/active');
 ```
 
+The client never sends an `Idempotency-Key` unless you pass `idempotencyKey`. A replay needs the same API key and the identical request (method, path and body): reuse the key only to repeat exactly the call it was first sent with.
+
 **Was everything scanned?** An `allow` is not always a clean bill. Check what a decision says it did not read:
 
 ```typescript
@@ -531,7 +533,7 @@ if (decision.allowed && (decision.unscanned.length || decision.unavailable.lengt
 
 > The proxy client (`PromptGuard`) talks to the `/api/v1/proxy` endpoints. If you set `baseUrl` / `PROMPTGUARD_BASE_URL` to `.../api/v1` (without `/proxy`), the SDK appends the `/proxy` suffix for you, so requests still land on the proxy.
 >
-> **Security:** the SDK sends your API key (and, in proxy mode, your prompt content) to whatever `PROMPTGUARD_BASE_URL` points at. Self-hosting is supported, so only point it at a host you trust.
+> **Security:** the SDK sends your API key (and, in proxy mode, your prompt content) to whatever `PROMPTGUARD_BASE_URL` points at. Self-hosting is supported, so only point it at a host you trust. A redirect is never followed, because it would carry the key to another address: it is an error with the code `unexpected_redirect`, so set the base URL to its final address.
 >
 > **Logging is process-global:** `logLevel` / `silent` set a single shared log level for the whole SDK. If several integrations or `init()` calls pass different values, the most recently constructed one wins. Use `setLogLevel()` directly for fine-grained control.
 

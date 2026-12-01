@@ -60,6 +60,16 @@ survives three releases is a changelog nobody is maintaining.
 - **`request()` resolves to `undefined` on a `204`** instead of retrying the
   empty body and throwing `invalid_response_body`.
 
+### Security
+
+- **The API key is no longer sent along a redirect.** `PromptGuard.request()`
+  (and everything over it) and `GuardClient` (so `init()` and the framework
+  integrations too) followed redirects, and `fetch` carried `X-API-Key` to the
+  host a redirect named. A redirect is now an error with the code
+  `unexpected_redirect`. If your base URL redirects (an `http://` address that
+  moves to `https://`, say), set it to the final address: until you do, scans
+  fail, and with `failOpen: true` calls go on unscanned with a warning.
+
 ## [2.6.1] - 2026-11-16
 
 ### Fixed

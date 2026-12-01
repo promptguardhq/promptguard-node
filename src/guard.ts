@@ -11,8 +11,11 @@ import {
   type ApiErrorDetail,
   type ApiErrorInfo,
   assignErrorInfo,
+  isRedirect,
   parseApiError,
   parseErrorBody,
+  REDIRECT_MESSAGE,
+  UNEXPECTED_REDIRECT,
 } from "./error-body"
 import { resolveCredentials } from "./resolve"
 import {
@@ -483,6 +486,8 @@ export class GuardClient {
           method: "POST",
           headers: this.headers(),
           body: serialized,
+          // fetch would carry X-API-Key along to wherever a redirect points.
+          redirect: "manual",
           signal: AbortSignal.timeout(this.timeout),
         })
       } catch (err) {
@@ -502,6 +507,12 @@ export class GuardClient {
         // Reading it also releases the connection to the keep-alive pool.
         const text = await resp.text().catch(() => "")
         const info = parseApiError(parseErrorBody(text), resp)
+        if (isRedirect(resp)) {
+          throw new GuardApiError(REDIRECT_MESSAGE, resp.status, {
+            ...info,
+            code: UNEXPECTED_REDIRECT,
+          })
+        }
         if (attempt < this.maxRetries && isRetryableResponse(resp.status, info.code)) {
           const retryAfterMs = parseRetryAfterMs(resp.headers?.get?.("retry-after"))
           await this.sleep(computeRetryDelayMs(this.retryDelay, attempt, retryAfterMs))

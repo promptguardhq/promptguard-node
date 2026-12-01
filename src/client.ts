@@ -9,7 +9,10 @@ import {
   type ApiErrorInfo,
   assignErrorInfo,
   errorCode,
+  isRedirect,
   parseApiError,
+  REDIRECT_MESSAGE,
+  UNEXPECTED_REDIRECT,
   webUrl,
 } from "./error-body"
 import { DEFAULT_BASE_URL, resolveCredentials } from "./resolve"
@@ -551,7 +554,6 @@ export class PromptGuard {
     return this.send<T>(verb, withQuery(buildRequestUrl(this.apiRoot, relative), options.query), {
       body: options.json === undefined ? undefined : JSON.stringify(options.json),
       headers: options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
-      redirect: "manual",
       mayRepeat: REPEATABLE_METHODS.has(verb) || Boolean(options.idempotencyKey),
     })
   }
@@ -562,8 +564,6 @@ export class PromptGuard {
     options: {
       body?: string
       headers?: Record<string, string>
-      /** `manual` makes a redirect an error instead of following it. */
-      redirect?: "manual"
       /** Whether to retry when the request may already have been carried out. */
       mayRepeat?: boolean
     },
@@ -583,7 +583,8 @@ export class PromptGuard {
             ...options.headers,
           },
           body: options.body,
-          ...(options.redirect ? { redirect: options.redirect } : {}),
+          // fetch would carry X-API-Key along to wherever a redirect points.
+          redirect: "manual",
           signal: AbortSignal.timeout(this.config.timeout),
         })
 
@@ -604,13 +605,8 @@ export class PromptGuard {
             continue
           }
           const { message, code, ...info } = parseApiError(parsedBody, response)
-          if (response.status >= 300 && response.status < 400) {
-            throw new PromptGuardError(
-              "The API answered with a redirect, which is not followed. Check the base URL.",
-              "unexpected_redirect",
-              response.status,
-              info,
-            )
+          if (isRedirect(response)) {
+            throw new PromptGuardError(REDIRECT_MESSAGE, UNEXPECTED_REDIRECT, response.status, info)
           }
           throw new PromptGuardError(
             message || "Request failed",
