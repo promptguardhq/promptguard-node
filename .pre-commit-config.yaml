@@ -49,8 +49,9 @@ repos:
         types_or: [ts, json]
 
       # Secret scanning at PUSH time. This package is published to npm and the
-      # repo is public, so a credential reaching main is world-readable at once
-      # -- and CI here runs no secret scanning at all, so this is the only one.
+      # repo is public, so a credential reaching main is world-readable at once.
+      # secret-scan.yml scans the same range in CI; this catches it before it
+      # leaves the machine.
       # Scoped to the commits being pushed: see the script for why the other
       # scopes are worse than useless.
       - id: gitleaks-push
