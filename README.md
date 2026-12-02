@@ -560,7 +560,7 @@ if (decision.allowed && (decision.unscanned.length || decision.unavailable.lengt
 | `mode` | - | `"enforce"` | `"enforce"` or `"monitor"` |
 | `failOpen` | - | `true` | Allow calls when Guard API is unreachable |
 | `scanResponses` | - | `false` | Also scan LLM responses |
-| `timeout` | - | `10000` | HTTP timeout in milliseconds |
+| `timeout` | - | `10000` (`30000` for the `PromptGuard` proxy client) | HTTP timeout in milliseconds |
 | `logLevel` | - | `"warn"` | SDK log verbosity: `"debug"`, `"info"`, `"warn"`, `"error"`, `"silent"` |
 | `silent` | - | `false` | Shorthand for `logLevel: "silent"` |
 
