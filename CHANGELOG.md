@@ -13,6 +13,8 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-02
+
 ### Added
 
 - **`client.apiKeys`**: list, create and delete API keys in the organization
