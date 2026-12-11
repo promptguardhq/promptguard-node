@@ -101,7 +101,9 @@ CI runs on every push to `main` and on PRs (`.github/workflows/ci.yml`):
 
 Secret scanning runs separately in `.github/workflows/secret-scan.yml`.
 
-Reproduce CI locally (after `npm ci`; the pre-push hook runs it too):
+Reproduce CI locally (after `npm ci`; the pre-push hook runs it too). It covers
+every job except Validate API Contract, which fetches the published spec over
+the network:
 
 ```bash
 bash scripts/check.sh
