@@ -49,6 +49,11 @@ jobs:
       - name: Test
         run: npm test
 
+      # The weekly sync keeps these current; this is what stops a release when
+      # it did not. Run it yourself before creating the GitHub Release.
+      - name: API types match the published spec
+        run: bash scripts/check_api_types.sh
+
       - name: Build
         run: npm run build
 
