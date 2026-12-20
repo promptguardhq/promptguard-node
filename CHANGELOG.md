@@ -13,6 +13,17 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`init()` no longer breaks the OpenAI and Anthropic helpers built on
+  `create()`.** With auto-instrumentation on, OpenAI's
+  `chat.completions.parse()` and `responses.parse()`, Anthropic's
+  `messages.stream()`, and `.withResponse()` and `.asResponse()` on both, threw
+  a `TypeError`. A prompt blocked in one of these calls could also end the Node
+  process with an unhandled rejection. They now work, with prompts scanned as
+  before. With `scanResponses: true`, `parse()`, `.withResponse()` and
+  `.asResponse()` withhold an answer the output scan blocks.
+
 ## [2.7.0] - 2026-12-02
 
 ### Added

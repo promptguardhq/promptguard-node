@@ -302,10 +302,7 @@ export function apply(load: ModuleLoader = requireCjs): boolean {
   if (!loggedActive) {
     loggedActive = true
     logger.debug(
-      "openai patch active " +
-        `(chat.completions=${chatPatched}, responses=${responsesPatched}): ` +
-        "APIPromise helpers (.withResponse()/.asResponse()) " +
-        "are not preserved on patched methods, see README 'Limitations'",
+      `openai patch active (chat.completions=${chatPatched}, responses=${responsesPatched})`,
     )
   }
   return true

@@ -3,8 +3,9 @@
  *
  * The provider SDKs are not installed in this repo, so init() exercises the
  * zero-patches path, the situation of an app without any supported SDK.
- * `openai` is the exception (a devDependency, for the ES module app test in
- * esm-register.test.ts), so it is made unloadable here.
+ * `openai` and `@anthropic-ai/sdk` are the exceptions (devDependencies, for the
+ * promise helper tests and the ES module app test in
+ * esm-register.test.ts), so they are made unloadable here.
  */
 
 jest.mock("openai/resources/chat/completions", () => {
@@ -12,6 +13,9 @@ jest.mock("openai/resources/chat/completions", () => {
 })
 jest.mock("openai/resources/responses/responses", () => {
   throw new Error("Cannot find module 'openai/resources/responses/responses'")
+})
+jest.mock("@anthropic-ai/sdk/resources/messages", () => {
+  throw new Error("Cannot find module '@anthropic-ai/sdk/resources/messages'")
 })
 
 import { getAppliedPatches, init, shutdown } from "../src/auto"

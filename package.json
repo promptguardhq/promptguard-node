@@ -108,6 +108,7 @@
     "LICENSE"
   ],
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@biomejs/biome": "^2.4.4",
     "@types/jest": "^30.0.0",
     "@types/node": "^25.5.0",

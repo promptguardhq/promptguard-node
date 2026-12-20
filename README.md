@@ -583,7 +583,7 @@ Native ES module apps are covered when Node starts with `node --import promptgua
 ### Other limitations
 
 - **Auto-instrumented streaming responses are not output-scanned.** With auto-instrumentation and `scanResponses: true`, streaming calls (`stream: true`, Bedrock `ConverseStreamCommand`, etc.) skip the output scan, the patched SDK hands the stream straight to your code. Input scanning still applies. A `debug`-level log is emitted when the output scan is skipped. The Vercel AI SDK middleware is the exception: it scans `streamText()` output in windows (see [Vercel AI SDK](#vercel-ai-sdk)).
-- **OpenAI `APIPromise` helpers are not preserved by auto-instrumentation.** Patched methods return a plain `Promise`, so `.withResponse()` / `.asResponse()` on `client.chat.completions.create(...)` are unavailable while `init()` is active. `await` the call and use the plain result instead.
+- **`.asResponse()` with output scanning on** reads a copy of the answer and scans it before you get the response. Streams are not scanned.
 - **Proxy client streaming:** `pg.chat.completions.create({ stream: true })` is rejected with a clear error, streaming is not yet supported by the proxy client.
 
 ## Managing API Keys
