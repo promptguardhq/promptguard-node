@@ -160,7 +160,7 @@ export function createPatchedMethod(
         // Only the Guard API being unreachable is eligible for fail-open.
         // Any other error is a real bug and must surface.
         if (!(err instanceof GuardApiError)) throw err
-        if (!isFailOpen()) throw err
+        if (!isFailOpen() || err.requestRefused) throw err
         logger.warn(
           `Guard API unavailable, allowing request unscanned (failOpen=true): ${safeErrorLabel(err)}`,
         )
@@ -249,7 +249,7 @@ export function createPatchedMethod(
         if (err instanceof PromptGuardBlockedError) throw err
         // Only swallow Guard API outages under fail-open; surface real bugs.
         if (!(err instanceof GuardApiError)) throw err
-        if (!isFailOpen()) throw err
+        if (!isFailOpen() || err.requestRefused) throw err
         logger.warn(
           `Guard API unavailable, response left unscanned (failOpen=true): ${safeErrorLabel(err)}`,
         )

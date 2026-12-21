@@ -218,7 +218,7 @@ export function promptGuardMiddleware(options: PromptGuardMiddlewareOptions = {}
         // Only a Guard API outage is eligible for fail-open (mirrors
         // patches/base.ts); rethrow the original error when failing closed.
         if (!(err instanceof GuardApiError)) throw err
-        if (!failOpen) throw err
+        if (!failOpen || err.requestRefused) throw err
         logger.warn(
           `Guard API unavailable, allowing input unscanned (failOpen=true): ${safeErrorLabel(err)}`,
         )

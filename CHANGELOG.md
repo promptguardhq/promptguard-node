@@ -13,6 +13,16 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+### Changed
+
+- A request the Guard API refuses as malformed or too large (`400`, `413` or
+  `422`, such as a message over its length limit) now throws `GuardApiError`
+  instead of being sent to the model unscanned, whatever `failOpen` says.
+  `failOpen` still covers an unavailable Guard API (no connection, a timeout,
+  a `5xx`, a `429`). This applies to auto-instrumentation and to the LangChain
+  and Vercel AI SDK integrations. `GuardApiError.requestRefused` tells the two
+  apart.
+
 ## [2.7.0] - 2026-12-02
 
 ### Added

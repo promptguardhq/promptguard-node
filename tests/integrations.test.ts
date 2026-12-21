@@ -467,6 +467,19 @@ describe("PromptGuardCallbackHandler error propagation", () => {
     expect((err as GuardApiError).statusCode).toBe(503)
   })
 
+  test("a request the Guard API refuses (422) rethrows even with failOpen=true", async () => {
+    const handler = new PromptGuardCallbackHandler({ apiKey: "pg_test", failOpen: true })
+    const guard = (handler as unknown as { guard: { scan: jest.Mock } }).guard
+    guard.scan = jest.fn().mockRejectedValue(new GuardApiError("too large", 422))
+
+    const err = await handler
+      .handleLLMStart({}, ["hi"], "run-r")
+      .then(() => null)
+      .catch((e) => e)
+    expect(err).toBeInstanceOf(GuardApiError)
+    expect((err as GuardApiError).statusCode).toBe(422)
+  })
+
   test("non-GuardApiError bugs surface even with failOpen=true", async () => {
     const handler = new PromptGuardCallbackHandler({ apiKey: "pg_test", failOpen: true })
     const guard = (handler as unknown as { guard: { scan: jest.Mock } }).guard
@@ -708,6 +721,19 @@ describe("promptGuardMiddleware wrapGenerate", () => {
     // biome-ignore lint/style/noNonNullAssertion: defined when scanResponses=true
     const result = await mw.wrapGenerate!({ doGenerate, params: {} })
     expect(result).toBe(generated)
+  })
+
+  test("a Guard 413 on the response rethrows even with failOpen=true", async () => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ error: { code: "invalid_request" } }), { status: 413 }),
+      )
+    const mw = middleware({ failOpen: true, maxRetries: 0 })
+    await expect(
+      // biome-ignore lint/style/noNonNullAssertion: defined when scanResponses=true
+      mw.wrapGenerate!({ doGenerate, params: {} }),
+    ).rejects.toThrow(GuardApiError)
   })
 
   test("guard outage + failOpen=false rethrows the GuardApiError", async () => {
