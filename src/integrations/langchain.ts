@@ -342,7 +342,7 @@ export class PromptGuardCallbackHandler {
       if (!(err instanceof GuardApiError)) throw err
       // Failing closed rethrows the original typed error so callers keep
       // the status code and cause instead of an anonymous Error.
-      if (!this.failOpen) throw err
+      if (!this.failOpen || err.requestRefused) throw err
       logger.warn(
         `Guard API unavailable, allowing ${direction} unscanned (failOpen=true): ${safeErrorLabel(
           err,

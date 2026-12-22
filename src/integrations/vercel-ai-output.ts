@@ -119,7 +119,7 @@ export async function scanOutputText(
     // Only a Guard API outage is eligible for fail-open; rethrow the
     // original error when failing closed.
     if (!(err instanceof GuardApiError)) throw err
-    if (!policy.failOpen) throw err
+    if (!policy.failOpen || err.requestRefused) throw err
     logger.warn(
       `Guard API unavailable, ${what} left unscanned (failOpen=true): ${safeErrorLabel(err)}`,
     )

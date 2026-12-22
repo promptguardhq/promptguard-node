@@ -22,7 +22,7 @@ Get a free API key at [app.promptguard.co](https://app.promptguard.co).
 
 > **The SDK reads `PROMPTGUARD_API_KEY` from the environment; it does not auto-load `.env`.** Use [dotenv](https://www.npmjs.com/package/dotenv) (call `import 'dotenv/config'` first) if you keep secrets in a `.env` file.
 
-> **PromptGuard fails open by default**, if the Guard API is unavailable, calls proceed *unscanned* so your app stays up. Set `failOpen: false` to block (fail closed) on a Guard outage instead.
+> **PromptGuard fails open by default**, if the Guard API is unavailable, calls proceed *unscanned* so your app stays up. Set `failOpen: false` to block (fail closed) on a Guard outage instead. A request the Guard API refuses as malformed or too large (`400`, `413`, `422`) is not an outage: it throws `GuardApiError` in every mode, so check `err.requestRefused` if you want to handle it.
 
 > **Module format:** the package currently ships **CommonJS** (`require`) builds. It works in ESM projects via Node's CJS interop (`import { init } from 'promptguard-sdk'` transpiles to a `require`), and in plain CommonJS via `const { init } = require('promptguard-sdk')`.
 >

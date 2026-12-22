@@ -296,6 +296,13 @@ export class GuardDecision {
 // Errors
 // ---------------------------------------------------------------------------
 
+/**
+ * Guard API statuses that mean the request itself is the problem (too large,
+ * malformed), not an outage. Failing open on these would let a caller pad a
+ * prompt past the Guard's limits to get it through unscanned.
+ */
+const REQUEST_FAULT_STATUSES: ReadonlySet<number> = new Set([400, 413, 422])
+
 export class GuardApiError extends Error implements ApiErrorInfo {
   readonly statusCode?: number
   /** The API's machine-readable error code, when it answered with one. */
@@ -335,6 +342,14 @@ export class GuardApiError extends Error implements ApiErrorInfo {
     this.code = extra?.code
     this.type = extra?.type
     assignErrorInfo(this, extra)
+  }
+
+  /**
+   * The Guard API refused this request itself (`400`, `413` or `422`). That is
+   * not an outage: `failOpen` never lets such a request through.
+   */
+  get requestRefused(): boolean {
+    return this.statusCode !== undefined && REQUEST_FAULT_STATUSES.has(this.statusCode)
   }
 
   /**
