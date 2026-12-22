@@ -696,7 +696,7 @@ The full policy: [Versioning & support](https://docs.promptguard.co/versioning-a
 ## Links
 
 - [Documentation](https://docs.promptguard.co)
-- [SDK Reference](https://docs.promptguard.co/sdks/node)
+- [SDK Reference](https://docs.promptguard.co/sdk-reference/node)
 - [Changelog](https://github.com/promptguardhq/promptguard-node/blob/main/CHANGELOG.md)
 - [Support](mailto:support@promptguard.co)
 
