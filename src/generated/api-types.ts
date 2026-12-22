@@ -125,6 +125,11 @@ export interface AgentTraceResponse {
   event_id: string
 }
 
+export interface AlertStatusUpdate {
+  /** `sent` acknowledges it and leaves it listed; `dismissed` clears it */
+  status: "sent" | "dismissed"
+}
+
 export interface ApiHealthResponse {
   status: string
   timestamp: string
@@ -139,6 +144,9 @@ export interface ApiKeyGrant {
   group: KeyAccessGroup | KeyLevelGroup
   level: Level
 }
+
+/** How an API key was made. */
+export type ApiKeyOrigin = "dashboard" | "api" | "cli" | "cli_sign_in"
 
 export interface ApiKeyResponse {
   id: string
@@ -156,6 +164,27 @@ export interface ApiKeyResponse {
   grants?: Array<ApiKeyGrant>
   monthly_request_cap?: number | unknown
   requests_this_month?: number
+  created_via?: ApiKeyOrigin | unknown
+  /** An agent holds this key: a change to what protects a project is refused with `approval_required` until you approve it in the dashboard. */
+  for_agent?: boolean
+}
+
+/** The calling key: what it is, where it acts and what it reaches. */
+export interface ApiKeySelfResponse {
+  id: string
+  name: string
+  prefix: string
+  project_id: string
+  project_name: string
+  organization_id: string
+  organization_name: string | unknown
+  permissions: Array<string>
+  grants: Array<ApiKeyGrant>
+  expires_at: string | unknown
+  created_at: string
+  created_via: ApiKeyOrigin | unknown
+  /** An agent holds this key: a change to what protects a project is refused with `approval_required` until you approve it in the dashboard. */
+  for_agent: boolean
 }
 
 /** What the toggle answers: whether the key authenticates from now on. */
@@ -187,6 +216,25 @@ export interface AppliedThreshold {
   /** The score compared with the thresholds: the weighted score where the detector reports one, otherwise its confidence. */
   score: number
 }
+
+/** What the user is asked to approve, in words. */
+export interface ApprovalChange {
+  title: string
+  details: Array<string>
+}
+
+export interface ApprovalResponse {
+  id: string
+  status: ApprovalStatus
+  change: ApprovalChange
+  /** The dashboard page your user decides it on */
+  approval_url: string
+  /** While pending, when the user's time to decide runs out; once approved, when your time to use it does */
+  expires_at: string
+}
+
+/** Where an approval stands. `expired` is one its user, or then its agent, left too long. */
+export type ApprovalStatus = "pending" | "approved" | "declined" | "cancelled" | "used" | "expired"
 
 /** One entry of an Organization's audit trail, in the SIEM event contract
 (schema_version 1): what a person, a key or the system did there. */
@@ -257,6 +305,14 @@ export interface CreateApiKeyResponse {
   id: string
   name: string
   prefix: string
+  project_id: string
+  project_name: string
+  organization_id: string
+  organization_name: string | unknown
+  permissions: Array<string>
+  expires_at: string | unknown
+  /** An agent holds this key: a change to what protects a project is refused with `approval_required` until you approve it in the dashboard. */
+  for_agent: boolean
 }
 
 /** A new API key, created with an API key. */
@@ -269,6 +325,8 @@ export interface CreateDeveloperApiKeyRequest {
   expires_at?: string | unknown
   /** Requests the new key may make each calendar month (UTC), beside your Plan's quota; past it the key is refused with api_key_request_cap_exceeded until the first of next month. Omitted is no cap of its own. */
   monthly_request_cap?: number | unknown
+  /** An agent holds this key: a change to what protects a project is refused with `approval_required` until you approve it in the dashboard. */
+  for_agent?: boolean | unknown
   /** Requests per minute the new key may make, beside its Plan's limit; the stricter refuses. Omitted is no limit of its own. */
   rate_limit_per_minute?: number | unknown
 }
@@ -286,6 +344,28 @@ export interface CreateToolRequest {
   requested_host: string
   requested_name?: string | unknown
   justification?: string | unknown
+}
+
+export interface Deliveries {
+  deliveries: Array<Delivery>
+  has_more: boolean
+}
+
+export interface Delivery {
+  id: string
+  status: string
+  attempts: number
+  max_attempts: number
+  response_status: number | unknown
+  created_at: string | unknown
+  delivered_at: string | unknown
+  next_retry_at: string | unknown
+}
+
+export interface DeliveryRetried {
+  id: string
+  status: string
+  attempts: number
 }
 
 /** Request to validate a tool call */
@@ -323,6 +403,51 @@ export interface developer__projects__schemas__CreateProjectRequest {
   fail_mode?: "open" | "closed"
   use_case?: string
   strictness_level?: "strict" | "moderate" | "permissive"
+}
+
+/** A Device asks for its certificate. Unknown fields are refused, not ignored. */
+export interface DeviceCertificateRequest {
+  /** PEM PKCS#10 for an EC P-256 key, signed by that key with ECDSA-SHA256. Only its public key is used. */
+  csr: string
+  /** Where the private key lives: secure_enclave | tpm | software */
+  key_protection: "secure_enclave" | "tpm" | "software"
+  /** The OS account the key belongs to: the Windows SID or the macOS user's UUID */
+  os_user: string
+  /** Where the agent serves the returned revocation list: http://127.0.0.1:<port>/<name>.crl or http://[::1]:<port>/<name>.crl */
+  crl_distribution_point: string
+}
+
+/** A Device certificate, the root it chains to and the list that says it is not revoked. */
+export interface DeviceCertificateResponse {
+  /** The Device certificate, PEM. The authority. */
+  certificate: string
+  /** Lowercase hex, no separators */
+  serial: string
+  not_before: string
+  not_after: string
+  /** Issue time plus half the validity */
+  renew_after: string
+  /** The certificate's permitted dNSName subtrees, as it carries them */
+  permitted_dns_names: Array<string>
+  root: DeviceCertificateRoot
+  revocation_list: DeviceCertificateRevocationList
+}
+
+export interface DeviceCertificateRevocationList {
+  /** The root's empty revocation list, base64 of the DER */
+  crl: string
+  this_update: string
+  next_update: string
+  /** The request's crl_distribution_point */
+  distribution_point: string
+}
+
+export interface DeviceCertificateRoot {
+  id: string
+  /** The active Organisation root, PEM */
+  certificate: string
+  /** SHA-256 of the root's DER, lowercase hex, no separators */
+  fingerprint_sha256: string
 }
 
 /** One category the Device's masker caught, and how many times. */
@@ -453,10 +578,40 @@ export interface ErrorDetail {
   code: string
   /** The error catalogue's entry for `code` (cause and fix); present when the catalogue documents the code */
   doc_url?: string | unknown
+  /** On `scope_denied`, the scope the endpoint needs, as `<group>:<level>`. Absent when no scope would do, as for a device credential. */
+  required_scope?: string | unknown
+  /** On `approval_required`, what to send as `PromptGuard-Approval` once it is approved */
+  approval_id?: string | unknown
+  /** On `approval_required`, the dashboard page your user approves it on */
+  approval_url?: string | unknown
+  /** On `approval_required`, when the approval lapses (ISO 8601) */
+  expires_at?: string | unknown
 }
 
 export interface ErrorEnvelope {
   error: ErrorDetail
+}
+
+export interface EventPage {
+  events: Array<EventVerdict>
+  /** Send as `cursor` to read on from here */
+  next_cursor: string | unknown
+  has_more: boolean
+}
+
+/** What was decided, and why. Never the text that was scanned. */
+export interface EventVerdict {
+  event_id: string | unknown
+  timestamp: string | unknown
+  direction: string | unknown
+  decision: string
+  threat_types: Array<string>
+  confidence: number | unknown
+  processing_time_ms: number | unknown
+  surface: string | unknown
+  provider: string | unknown
+  preview_stored: boolean
+  findings: Array<VerdictFinding>
 }
 
 /** One page of an Organization's events, oldest first. */
@@ -571,7 +726,19 @@ export interface GuardrailDelta {
   block_threshold?: number | unknown
 }
 
-/** Full per-guardrail configuration for a project. */
+/** A project's guardrails.
+
+Read, every field is what the project enforces: its own setting, else what
+its preset (use case and strictness) puts in force. Written, a field left
+out, or set to the preset's value, is not stored and keeps following the
+preset when the strictness or use case changes. The defaults shown here are
+the schema's, not what an unset field enforces.
+
+A read is the project's own configuration, before any policy overlay is
+folded on: an active overlay can enforce tighter values than it shows. And
+once the toxicity guardrail has a warn or block band, its cut in force is
+the lowest band set, not its `threshold`. Neither is folded into a read, so
+a read written back unchanged stores no overlay's or band's value. */
 export interface GuardrailsConfig {
   prompt_injection?: PromptInjectionConfig
   pii_detection?: PIIDetectionConfig
@@ -614,7 +781,9 @@ export interface GuardRequest {
   images?: Array<string> | unknown
   /** A Shadow AI Device reporting an **Override**: the person sent a prompt the Device coached (a block that rested on one detector) anyway, with a reason. Sent with every message empty and nothing else to scan; any content is refused with 422. Recorded as an event with the decision `override`, its threat type and the reason, alerted on like a block and delivered to the SIEM, and not metered. The answer is `allow`: nothing was scanned. */
   override?: GuardOverride | unknown
-  /** What the calling Device's own masker caught before sending, as `{category, count}` pairs, never the values. `category` is one of the threat types this API returns (e.g. `api_key_leak`, `pii_leak`) and appears at most once; `count` is a positive integer. Any other key is rejected with 422. Recorded on this request's event, attributed to the Device, and shown in the fleet views; it does not change the decision. Optional; clients that omit it are unaffected. */
+  /** Count how many independent detectors agree on a `block`. With `true`, a confident finding is put to the rest of the detectors for a second opinion and `detectors_agreeing` counts them, at the cost of the ML layer's latency on every such block. With `false`, the scan stops at its first detection and asks no second opinion, so `detectors_agreeing` counts only the detectors that had found the threat when the scan decided. The decision, threat type and deciding rule are the same either way. Left out (or `null`), agreement is counted, and the response carries `Deprecation` and `Sunset` headers: from 2027-02-11 leaving it out means `false`. A Shadow AI Device's credential always counts. */
+  agreement?: boolean | unknown
+  /** What the calling Device's own masker caught before sending, as `{category, count}` pairs, never the values. `category` is one of the threat types this API returns (e.g. `api_key_leak`, `pii_leak`) and appears at most once; `count` is a positive integer. Any other key is rejected with 422. Recorded on this request's event, attributed to the Device, and shown in the fleet views; it does not change the decision. A block an injection model decided on a request whose findings include a secret is reported as that secret (`threat_type` `secret_key_leak` or `api_key_leak`), with the model's verdict kept as a finding that did not decide. Optional; clients that omit it are unaffected. */
   device_findings?: Array<DeviceFinding> | unknown
 }
 
@@ -624,12 +793,16 @@ export interface GuardResponse {
   decision: string
   /** Unique event identifier for tracking */
   event_id: string
+  /** The dashboard page of the event this decision recorded, in its project: the page the proxy names in `x-promptguard-dashboard-url`. Null when no event was recorded (a `pgshadow doctor` probe is answered but not recorded), so there is no page to open. */
+  dashboard_url?: string | unknown
   /** Confidence score of the decision */
   confidence: number
   /** Aggregate decision-driving score (severity * confidence, clamped to [0, 1]) when a severity-carrying detector decided the verdict; null otherwise. Raw confidence stays in the `confidence` field. */
   weighted_score?: number | unknown
   /** Primary threat type detected */
   threat_type?: string | unknown
+  /** Why the decision was reached, in the words the event records: the reason the dashboard shows for it (unless the project keeps no content, when the event keeps only the threat type). Free text, and it may quote what was found. A client that tells a person why a request was stopped names this and `threat_type`, not a finding of its own, so the person and the dashboard give one explanation. Null on an `allow` that found nothing, and on any response from an Engine older than this field. */
+  reason?: string | unknown
   /** Redacted messages (only present when decision='redact'). Always the TEXT projection: a message sent as content blocks comes back as a string. Attachments are never rewritten, we do not re-encode a PDF with the secret removed, and returning one that looked redacted would be worse than returning none. A message listed in `unscanned` as `over_size_budget` was not read, so it comes back as its text, unredacted. */
   redacted_messages?: Array<GuardMessage> | unknown
   /** Detailed threat breakdown */
@@ -644,8 +817,10 @@ export interface GuardResponse {
   latency_ms: number
   /** Parts that reached us and were not read: they produced nothing to scan, or the scan budget was spent first. An `allow` with a non-empty `unscanned` is NOT 'this content is clean', it is 'the text was clean and these parts were never read'. Reasons: url_only (we do not fetch caller-supplied URLs, that would be an SSRF primitive), file_id_unsupported, encrypted, no_text_extracted (a scanned/rasterised document), too_large, undecodable, unsupported_type, extractor_unavailable, unsupported_block, unsupported_tool_call (a tool call in none of the shapes we can read: `index` is its position among the request's tool calls), over_size_budget (a message older than the newest ones that filled the scan budget: `index` is its position in `messages`; it was not read on this call, and was the newest turn of an earlier one). */
   unscanned?: Array<UnscannedAttachment>
-  /** Unavailable checks: detectors this scan would have run but the deployment cannot, because their backing service (an ML inference endpoint, an LLM judge, a bundled model) is not configured. An `allow` with a non-empty `unavailable` is NOT 'every check passed', these detectors never looked. A detector that ran and found nothing is not listed, and neither is one the project's plan or guardrail settings leave out. */
+  /** Unavailable checks: detectors that did not look at this scan. Either the deployment cannot run them, because their backing service (an ML inference endpoint, an LLM judge, a bundled model) is not configured, or an LLM judge this scan asked gave no verdict. An `allow` with a non-empty `unavailable` is NOT 'every check passed', these detectors never looked. It reports and never decides: no request is refused for it. A detector that ran and found nothing is not listed, and neither is one the project's plan or guardrail settings leave out. */
   unavailable?: Array<UnavailableCheck>
+  /** Matches deliberately not redacted, one entry per match, in the order found; an empty list when there were none. The text of a skipped match is left as it was. Reported for the text the scan's PII pass read; empty when the Project's guardrails run none. */
+  skipped?: Array<SkippedMatch>
   /** How many Requests this call counted as toward the monthly allowance: 1 for a scan, whatever its length. 0 for a call that is not a scan: a findings-only report, a doctor probe or an Override. */
   requests_counted?: number
   /** The tokens of content this call scanned, counted with the `cl100k_base` tokenizer whatever model the content is for: each scanned text is encoded on its own and the counts are added. What is scanned is the messages read with their tool calls, retrieved context and Tool definitions; for a Shadow AI Device, the Current turn, the Instructions and the Tool definitions not already checked, never an Earlier turn. Reported, not yet charged for. 0 for a call that is not a scan. */
@@ -662,15 +837,11 @@ export interface HallucinationConfig {
   block_threshold?: number
 }
 
-export interface HTTPValidationError {
-  detail?: Array<ValidationError>
-}
-
 /** The single-action groups a key may hold: Access or No access. */
-export type KeyAccessGroup = "scan" | "proxy" | "red_team"
+export type KeyAccessGroup = "scan" | "proxy" | "red_team" | "project_events"
 
 /** The groups a key may hold at ``read`` or ``write``. */
-export type KeyLevelGroup = "usage" | "policies" | "shadow" | "projects" | "keys"
+export type KeyLevelGroup = "usage" | "policies" | "shadow" | "projects" | "keys" | "configuration"
 
 /** One key past its own monthly Request cap (#1111), not the account's quota.
 
@@ -790,6 +961,33 @@ export interface MediaPartSchema {
   metadata?: Record<string, unknown> | unknown
 }
 
+/** The calling key, and the project and organization it acts for. */
+export interface MeResponse {
+  api_key: MyKey
+  project: NamedResource
+  organization: NamedResource
+}
+
+export interface MyKey {
+  id: string
+  name: string
+  /** The start of the key, as the API Keys page shows it */
+  prefix: string
+  /** What the key reaches, as `<group>:<level>`. A full-access key lists every group but `project_events` and `configuration`, which a key has only by name. */
+  scopes: Array<string>
+  expires_at: string | unknown
+  /** The key's own limit; null when only the plan's applies */
+  rate_limit_per_minute: number | unknown
+  monthly_request_cap: number | unknown
+  /** The key is marked for an agent: a change to what protects a project waits for your approval in the dashboard. A CLI sign-in does too, marked or not. */
+  for_agent: boolean
+}
+
+export interface NamedResource {
+  id: string
+  name: string
+}
+
 export interface OverlayApplyRequest {
   name: string
   delta: OverlayDelta
@@ -840,6 +1038,93 @@ export interface PIIDetectionConfig {
   entities?: Array<string> | unknown
 }
 
+/** Policy response schema */
+export interface PolicyResponse {
+  id: string
+  user_id: string
+  name: string
+  description: string | unknown
+  policy_type: string
+  status: string
+  priority: number
+  rules: Array<Record<string, unknown>>
+  threat_types: Array<string>
+  is_default: boolean
+  triggered_count: number
+  project_id?: string | unknown
+  system_prompt_details?: string | unknown
+  created_at: string
+  updated_at: string
+  /** False for a policy of a type the engine does not enforce: a `rate_limit` policy saved before such policies were refused. Rate limits are set per API key (`rate_limit_per_minute`) and by the Plan. */
+  enforced: boolean
+  warnings?: Array<PolicyWarning>
+}
+
+/** Single policy rule */
+export interface PolicyRule {
+  condition: string
+  action: RuleAction
+  value?: string | unknown
+}
+
+/** Something worth telling the author about, that does not stop the save.
+
+Warnings are advisory by design (see ``conflicts.py``): a create that fails
+because the server disliked the shape of a policy is a worse product than
+one that says what it noticed. ``code`` is the stable identifier the UI
+keys on; ``message`` is what a non-coder reads. */
+export interface PolicyWarning {
+  code: string
+  message: string
+  rule_index?: number | unknown
+  policy_id?: string | unknown
+  policy_name?: string | unknown
+}
+
+export interface ProjectAlert {
+  id: string
+  threat_type: string
+  confidence: number | unknown
+  severity: string
+  status: string
+  created_at: string
+}
+
+export interface ProjectAlerts {
+  alerts: Array<ProjectAlert>
+  has_more: boolean
+}
+
+/** A project's policies, by priority. `has_more`: there are more than `limit`. */
+export interface ProjectPolicies {
+  policies: Array<PolicyResponse>
+  has_more: boolean
+}
+
+/** A new policy on the project the route names. */
+export interface ProjectPolicyCreate {
+  name: string
+  description?: string | unknown
+  policy_type?: string
+  status?: string
+  priority?: number
+  rules?: Array<PolicyRule>
+  threat_types?: Array<string>
+  system_prompt_details?: string | unknown
+}
+
+/** A change to a policy, which stays on its project. */
+export interface ProjectPolicyUpdate {
+  name?: string | unknown
+  description?: string | unknown
+  policy_type?: string | unknown
+  status?: string | unknown
+  priority?: number | unknown
+  rules?: Array<PolicyRule> | unknown
+  threat_types?: Array<string> | unknown
+  system_prompt_details?: string | unknown
+}
+
 export interface ProjectResponse {
   id: string
   name: string
@@ -849,6 +1134,50 @@ export interface ProjectResponse {
   strictness_level: string
   zero_retention?: boolean
   created_at: string
+}
+
+export interface ProjectSettings {
+  id: string
+  name: string
+  description: string | unknown
+  fail_mode: string
+  use_case: string
+  strictness_level: string
+  zero_retention: boolean
+  enforcement_mode: string
+  spotlight_mode: string | unknown
+  agent_policy_enforced: boolean
+}
+
+/** The settings to change. One left out stays as it is. */
+export interface ProjectSettingsUpdate {
+  name?: string | unknown
+  description?: string | unknown
+  fail_mode?: "open" | "closed" | unknown
+  use_case?: string | unknown
+  strictness_level?: "strict" | "moderate" | "permissive" | unknown
+  zero_retention?: boolean | unknown
+  enforcement_mode?: "enforce" | "monitor" | unknown
+  spotlight_mode?: "delimit" | "datamark" | "datamark_delimit" | unknown
+  agent_policy_enforced?: boolean | unknown
+}
+
+/** A Suppression in force, as an API key reads it. */
+export interface ProjectSuppression {
+  id: string
+  detector: string
+  rule_id: string
+  match_sha256: string | unknown
+  expires_at: string
+  created_by: string | unknown
+  created_at: string
+}
+
+/** A project's unexpired Suppressions, soonest to expire first. */
+export interface ProjectSuppressionList {
+  suppressions: Array<ProjectSuppression>
+  /** The most unexpired Suppressions a project may hold at once. */
+  limit: number
 }
 
 /** The prompt-injection guardrail: a level, and optionally bands. */
@@ -950,7 +1279,13 @@ export interface RedactResponse {
   original: string
   redacted: string
   piiFound: Array<string>
+  /** Matches deliberately not redacted, one entry per match, in the order found; an empty list when there were none. The text of a skipped match is left as it was. */
+  skipped?: Array<SkippedMatch>
 }
+
+/** What a custom policy rule does when its condition matches. The policy
+API accepts exactly these (``consumer/policies/schemas.py``). */
+export type RuleAction = "allow" | "block" | "redact" | "flag"
 
 /** Where the shadow traffic sample comes from.
 
@@ -1029,6 +1364,14 @@ export interface SiemEventRecord {
   threshold?: Record<string, unknown> | unknown
 }
 
+/** One match a detector found and deliberately did not act on. */
+export interface SkippedMatch {
+  /** The detector type of the match, e.g. `email`. */
+  type: string
+  /** Why it was left in the text, a stable code. `reserved_domain`: an email at a domain reserved for documentation and testing by RFC 2606 and RFC 6761 (`example.com`, `example.net`, `example.org`, and any domain ending `.example`, `.test`, `.invalid` or `.localhost`), which cannot be a person's address. Test redaction with an address at a real-looking domain. A client that does not recognise a code must still treat the match as left in the text. */
+  reason: string
+}
+
 /** A refusal for the subscription's state, not for a spent quota.
 
 Deliberately not ``QuotaErrorDetail``: it carries no ``requests_used`` /
@@ -1052,6 +1395,21 @@ export interface SubscriptionInactiveErrorDetail {
 
 export interface SubscriptionInactiveErrorEnvelope {
   error: SubscriptionInactiveErrorDetail
+}
+
+/** What a Suppression names. Never text: only a rule, and optionally the
+SHA-256 of one exact matched text. */
+export interface SuppressionCreate {
+  /** The detector, as a finding's `rule.detector` names it. */
+  detector: string
+  /** The rule of that detector, as a finding's `rule.id` names it. */
+  rule_id: string
+  /** Lowercase hex SHA-256 of the UTF-8 bytes of one exact matched text, to silence the rule only for that text. Omitted, it is silenced for every text. */
+  match_sha256?: string | unknown
+  /** When it stops applying: in the future, and at most 90 days away. Omitted with `expires_in_days`, 30 days from now. */
+  expires_at?: string | unknown
+  /** How many days from now, by the server's clock, it stops applying: 1 to 90. Instead of `expires_at`, never with it. */
+  expires_in_days?: number | unknown
 }
 
 /** What a caller can run -- so a CLI can list before it picks. */
@@ -1199,15 +1557,16 @@ export interface ToxicityConfig {
   /** A score at or above this blocks. Null: the detector decides as before. */
   block_threshold?: number | unknown
   enabled?: boolean
+  /** The single detection cut, used while no band is set. Once `warn_threshold` or `block_threshold` is set the engine cuts at the lowest band set (`warn_threshold`, else `block_threshold`) and ignores this, though a read still shows it. */
   threshold?: number
   categories?: Array<string> | unknown
 }
 
-/** One detector the deployment cannot run, and why. */
+/** One detector that did not look at this scan, and why. */
 export interface UnavailableCheck {
   /** Stable detector name, e.g. 'jailbreak_judge'. */
   detector: string
-  /** Why it cannot run: ml_inference_off (ML_INFERENCE_MODE=off), ml_inference_not_configured (no inference endpoint or token), ml_inference_mode_unsupported (a mode this detector does not implement), llm_judge_not_configured (no LLM judge endpoint), model_not_bundled (an in-process model artifact is missing). */
+  /** Why it cannot run: ml_inference_off (ML_INFERENCE_MODE=off), ml_inference_not_configured (no inference endpoint or token), ml_inference_mode_unsupported (a mode this detector does not implement), llm_judge_not_configured (no LLM judge endpoint), model_not_bundled (an in-process model artifact is missing), llm_judge_failed (the judge was asked in this scan and gave no verdict: refused, timed out or unreadable), llm_judge_budget (the scan had no time left to ask it). */
   reason: string
 }
 
@@ -1237,15 +1596,68 @@ export interface UsageStatsResponse {
   reset_date?: string | unknown
 }
 
-export interface ValidationError {
-  loc: Array<string | number>
-  msg: string
+export interface ValidationErrorDetail {
+  /** The failed fields, one line */
+  message: string
+  /** 'invalid_request_error' */
   type: string
+  /** 'invalid_request' */
+  code: string
+  /** Each field that failed */
+  details: Array<ValidationErrorField>
+  /** Equals the X-Request-ID header */
+  error_id?: string | unknown
+  /** The error catalogue's entry for `code` (cause and fix); present when the catalogue documents the code */
+  doc_url?: string | unknown
+}
+
+/** The developer API's 422 (`shared/infrastructure/framework_errors.py`). */
+export interface ValidationErrorEnvelope {
+  error: ValidationErrorDetail
+  /** The same list as `error.details`, in FastAPI's old shape. Removed on 2027-02-11; read `error.details` */
+  detail: Array<ValidationErrorField>
+}
+
+/** One field that failed validation, as FastAPI reports it. */
+export interface ValidationErrorField {
+  /** The field's path, e.g. ['body', 'messages'] */
+  loc: Array<string | number>
+  /** What is wrong with it */
+  msg: string
+  /** The kind of failure, e.g. 'missing' */
+  type: string
+  /** The value that was sent */
   input?: unknown
-  ctx?: Record<string, unknown>
+  /** The limit it broke, where there is one */
+  ctx?: Record<string, unknown> | unknown
+}
+
+export interface VerdictFinding {
+  rule: VerdictRule
+  status: string | unknown
+}
+
+export interface VerdictRule {
+  detector: string | unknown
+  /** Null for a rule id PromptGuard did not write */
+  id: string | unknown
+  suppressible: boolean
+}
+
+/** Whether a webhook is set, and what it is sent. Never where. */
+export interface Webhook {
+  configured: boolean
+  provider: string | unknown
 }
 
 /** What GitHub is told: a ping is answered, every other event accepted for later. */
 export interface WebhookAckResponse {
   status: "pong" | "accepted"
+}
+
+export interface WebhookUpdate {
+  /** Where alerts are POSTed. Never returned. */
+  url: string
+  /** Payload shape: generic, slack, pagerduty, datadog or splunk. Omit to keep the current one, or generic when there is none. */
+  provider?: "generic" | "slack" | "pagerduty" | "datadog" | "splunk" | unknown
 }

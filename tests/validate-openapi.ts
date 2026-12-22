@@ -112,7 +112,7 @@ function main() {
     }
     process.exit(1)
   } else {
-    console.log("SDK types match OpenAPI spec.")
+    console.log("The published spec still has the fields the SDK relies on.")
     process.exit(0)
   }
 }

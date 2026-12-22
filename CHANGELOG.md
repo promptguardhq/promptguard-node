@@ -13,6 +13,11 @@ survives three releases is a changelog nobody is maintaining.
 
 ## [Unreleased]
 
+### Changed
+
+- The SDK's generated API types match the current API again. They are internal,
+  so nothing you import changes.
+
 ### Fixed
 
 - **`init()` no longer breaks the OpenAI and Anthropic helpers built on
