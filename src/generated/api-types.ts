@@ -8,10 +8,13 @@
  */
 
 /* eslint-disable */
-/** A destination the agent may send to until ``expires_at`` (ISO 8601). */
+/** One approved request: releases that one message until ``expires_at`` (ISO 8601). */
 export interface ActiveGrant {
-  host: string
+  /** The request it belongs to: what the agent matches on */
+  request_id: string
   code: string
+  /** For display. It releases nothing on its own */
+  host: string
   expires_at: string
 }
 
@@ -114,6 +117,7 @@ the user's original objective, so the value-level dataflow-taint and
 goal-alignment detectors can fire. */
 export interface AgentTraceRequest {
   user_objective?: string
+  /** The run, in order: at most 2000 events calling at most 128 different tools. The whole request may hold at most 500000 characters of text. A trace past any of these is refused with 413 `prompt_too_large`: send a longer run in parts. */
   events?: Array<AgentTraceEvent>
   tool_labels?: Record<string, unknown> | unknown
 }
@@ -290,6 +294,21 @@ export interface AuthErrorEnvelope {
   error: ErrorDetail
 }
 
+export interface BlockReportReceipt {
+  reference: string
+  reported_at: string
+}
+
+/** Everything a report carries. Any other field is refused, not ignored. */
+export interface BlockReportRequest {
+  /** The reference shown on the block, such as `PG-4821`. Never prompt text. */
+  reference: string
+  /** The type of finding that blocked it, such as `api_key_leak` */
+  threat_type: string
+  /** The AI tool's name, such as `ChatGPT` */
+  tool: string
+}
+
 /** A document retrieved by a RAG pipeline to be scanned for poisoning. */
 export interface ContextDoc {
   /** Document text content */
@@ -337,6 +356,8 @@ export interface CreateExceptionRequest {
   threat?: string | unknown
   reason_category?: string | unknown
   justification?: string | unknown
+  reference?: string | unknown
+  /** Recorded as sent. An approval always lasts 24 hours. */
   requested_minutes?: number
 }
 
@@ -374,6 +395,8 @@ export interface developer__agent__router__ToolCallRequest {
   tool_name: string
   arguments: Record<string, unknown>
   session_id?: string | unknown
+  /** The task this call is made under: judged first by the privileges set with `PUT /api/v1/agent/tasks/{task_id}`, and refused with `task_privileges` in `blocked_reasons` when they do not grant it. A task id nothing set is refused. Without it, a task whose id is `session_id` is used if there is one. */
+  task_id?: string | unknown
 }
 
 /** Response from tool call validation */
@@ -444,7 +467,7 @@ export interface DeviceCertificateRevocationList {
 
 export interface DeviceCertificateRoot {
   id: string
-  /** The active Organisation root, PEM */
+  /** The active Organization root, PEM */
   certificate: string
   /** SHA-256 of the root's DER, lowercase hex, no separators */
   fingerprint_sha256: string
@@ -468,6 +491,8 @@ export interface DeviceIdentity {
   account_email: string | unknown
   account_name: string | unknown
   attribution_label: string | unknown
+  /** personal: the device is on a person's own account, with no other member and no fleet management, now or since it was enrolled. org: anything else */
+  account_type: "personal" | "org"
 }
 
 export interface DeviceRevokedResponse {
@@ -481,6 +506,8 @@ export interface DeviceShadowException {
   destination_host: string
   policy_id: string | unknown
   threat: string | unknown
+  /** The reference on the block it is about */
+  reference: string | unknown
   reason_category: string | unknown
   justification: string | unknown
   requested_minutes: number
@@ -506,10 +533,22 @@ export interface DeviceToolRequest {
   status: string
   created_at: string | unknown
   decided_at: string | unknown
+  /** When an admin took an approval back, so the tool is blocked here again */
+  removed_at: string | unknown
 }
 
 export interface DeviceToolRequestList {
   tool_requests: Array<DeviceToolRequest>
+}
+
+/** What an Organization's admins set one AI tool to. */
+export interface DeviceToolSetting {
+  /** The agent's own name for the tool */
+  tool: string
+  /** block: stop every prompt to it on the device. leave_alone: do not check it */
+  setting: "block" | "leave_alone"
+  /** The approved tool a block names, or null for none */
+  use_instead?: string | unknown
 }
 
 /** One device as an enrolled device may see it: another machine's label is withheld. */
@@ -566,6 +605,7 @@ export interface EnrollResponse {
   account_name?: string | unknown
   identity_verified?: boolean
   account_email?: string | unknown
+  /** Read `account_type` from `GET /api/v1/fleet/identity` instead. This one says only whether the organization's plan has fleet management at this moment (`org`) or not (`personal`), so a company's device reads `personal` when its plan lapses. */
   account_type?: string
 }
 
@@ -606,6 +646,8 @@ export interface EventVerdict {
   direction: string | unknown
   decision: string
   threat_types: Array<string>
+  /** The threat types' IDs in the OWASP Top 10 for LLM Applications 2025, the OWASP Top 10 for Agentic Applications and MITRE ATLAS, each once. An empty list: no ID in that framework applies. Null when nothing was found. */
+  frameworks: FrameworkIds | unknown
   confidence: number | unknown
   processing_time_ms: number | unknown
   surface: string | unknown
@@ -638,6 +680,16 @@ export interface FindingRule {
 /** Whether a finding decides. Returned on every guard API threat. */
 export type FindingStatus = "active" | "candidate" | "suppressed"
 
+/** A finding's IDs in the three frameworks. An empty list: none applies. */
+export interface FrameworkIds {
+  /** OWASP Top 10 for LLM Applications 2025 IDs, such as `LLM01`. */
+  owasp_llm: Array<string>
+  /** OWASP Top 10 for Agentic Applications IDs, such as `ASI01`. */
+  owasp_agentic: Array<string>
+  /** MITRE ATLAS technique IDs, such as `AML.T0051`. */
+  mitre_atlas: Array<string>
+}
+
 /** Optional rich context from framework integrations.
 
 Only ``tool_calls`` is scanned. The rest is descriptive, it labels the
@@ -653,6 +705,8 @@ export interface GuardContext {
   session_id?: string | unknown
   /** Tool calls in this turn. The tool NAME and its ARGUMENTS are assembled into the scanned text and get the same detection stack as the messages: tool arguments are where an exfiltration payload actually travels, so they are scanned rather than logged. Both provider spellings are read: OpenAI's `{'type':'function','function':{'name','arguments'}}` and Anthropic's `{'type':'tool_use','name','input'}`, plus LangChain's `{'name','args'}`. A call in none of those shapes is reported in the response's `unscanned` array with its position; it is never quietly skipped. These calls carry no position in the conversation, so they are always scanned as the newest turn's. Send a conversation's calls on the messages that made them (`messages[].tool_calls`) to have each read as part of its own turn. */
   tool_calls?: Array<Record<string, unknown>> | unknown
+  /** The agent task these tool calls are made under. Each call in `context.tool_calls`, and on an output scan each call the messages carry, is judged by the task's privileges (`PUT /api/v1/agent/tasks/{task_id}`) before it runs: one they do not grant blocks, with the rule `task_privileges`. A task id nothing set blocks. In a project's monitor window it is flagged instead. */
+  task_id?: string | unknown
   /** The tools the AI app offers the model on this request: each one's name, description and input schema. Each is scanned as a tool manifest -- the scan `POST /api/v1/mcp/manifest-scan` runs, for poisoned descriptions and parameter docs and smuggled Unicode -- and a poisoned one blocks, naming the tool, with the finding's `segment` `tool_definition`. An unchanged definition is not scanned again on the next request. Read in MCP's `{'name','description','inputSchema'}`, Anthropic's `input_schema` and OpenAI's `{'type':'function','function':{'name','description','parameters'}}`; a definition in none of them is listed in `unscanned` with its position. */
   tool_definitions?: Array<Record<string, unknown>> | unknown
   /** Arbitrary framework-specific metadata (not scanned) */
@@ -811,7 +865,7 @@ export interface GuardResponse {
   flagged?: boolean
   /** On a `block`, how many independent detectors found the threat that decided it: 1 when one detector's verdict alone decided, 2 or more when others agreed. Counted by detector, not rule. 0 on anything but a `block`. A Shadow AI Device coaches rather than blocks a block resting on one detector (`basis` `detectors` and 1 here): the person may send it anyway, with a reason. */
   detectors_agreeing?: number
-  /** On a `block`, what it rests on: `secret` (a credential), `organisation_rule` (a policy, rule or pattern the organisation wrote), or `detectors` (the built-in detectors, as many as `detectors_agreeing` says). Null on anything but a `block`. */
+  /** On a `block`, what it rests on: `secret` (a credential), `organisation_rule` (a policy, rule or pattern the organization wrote), or `detectors` (the built-in detectors, as many as `detectors_agreeing` says). Null on anything but a `block`. */
   basis?: "secret" | "organisation_rule" | "detectors" | unknown
   /** Processing time in milliseconds */
   latency_ms: number
@@ -825,8 +879,8 @@ export interface GuardResponse {
   requests_counted?: number
   /** The tokens of content this call scanned, counted with the `cl100k_base` tokenizer whatever model the content is for: each scanned text is encoded on its own and the counts are added. What is scanned is the messages read with their tool calls, retrieved context and Tool definitions; for a Shadow AI Device, the Current turn, the Instructions and the Tool definitions not already checked, never an Earlier turn. Reported, not yet charged for. 0 for a call that is not a scan. */
   billed_tokens?: number
-  /** The Detection level this call ran at: always `deep`, every detector including the LLM judges. Every plan runs the full engine and is billed at one list price, per call and per Billed token. */
-  detection_level?: string
+  /** The Detection level this call ran at. `deep` is every detector including the LLM judges: every plan runs the full engine and is billed at one list price, per call and per Billed token. `standard` is every detector but the hosted LLM calls, and is returned only to a Shadow AI Device whose channel contract paused the AI judge step for the rest of the month at its usage cap; nothing selects it otherwise. */
+  detection_level?: "deep" | "standard"
   /** What this account is entitled to, at the instant this scan was answered. Null when the engine cannot say, an account with no subscription row, an admin key that bypasses the counter, or a row it could not read. Null is 'unknown', NOT 'unentitled': a client that reads it as a limit has invented a refusal the engine never made. */
   entitlement?: GuardEntitlement | unknown
 }
@@ -876,14 +930,25 @@ export interface LevelConfig {
   level?: "strict" | "moderate" | "permissive"
 }
 
-/** The managed update policy an enrolled Shadow AI device should apply.
+/** What an Organization's admins set for an enrolled Shadow AI device.
 ``fleet`` reflects the org's ``shadow_fleet_management`` entitlement; when false the
-other fields are null and the device keeps its local user preference. */
+fields below ``account_type`` are null and the device keeps its local user
+preference. */
 export interface ManagedPolicyResponse {
   fleet?: boolean
+  /** personal: the device is on a person's own account, with no other member and no fleet management, now or since it was enrolled. org: anything else. The same answer as GET /api/v1/fleet/identity, whatever `fleet` says */
+  account_type: "personal" | "org"
   force_update_mode?: string | unknown
   pinned_channel?: string | unknown
   min_version_override?: string | unknown
+  /** Null when the Organization set neither a message nor a link */
+  org_message?: OrgMessage | unknown
+  /** The tools that are not simply checked. A tool left out is checked */
+  tool_settings?: Array<DeviceToolSetting> | unknown
+  /** Blocked tools an approved tool request opened on this device: check them */
+  opened_tools?: Array<string> | unknown
+  /** Whether the device reports the AI services used on it, by catalogue id with first and last seen (POST /api/v1/fleet/tool-sightings) */
+  sightings_enabled?: boolean | unknown
 }
 
 export interface ManifestFinding {
@@ -914,7 +979,7 @@ export interface ManifestScanResponse {
   findings: Array<ManifestFinding>
   /** Each tool's own hash, in the order sent, so a caller that keeps them can tell which tool changed. Not part of `sha256`. Opaque, like it. */
   tools: Array<ToolHash>
-  /** True when the scan ran out of its detection budget before its last tool. The tools it did not reach are in `unscanned_tools`; `sha256` and the rug-pull comparison are still complete. */
+  /** True when a tool was not scanned: the scan ran out of its detection budget before its last tool, or could not read one. Those tools are in `unscanned_tools`; `sha256` and the rug-pull comparison are still complete. */
   incomplete: boolean
   /** Names of the tools not scanned, in the order sent */
   unscanned_tools: Array<string>
@@ -988,6 +1053,14 @@ export interface NamedResource {
   name: string
 }
 
+/** An Organization's own words, shown after PromptGuard's on a block or a warning. */
+export interface OrgMessage {
+  /** Plain text, at most 200 characters */
+  text: string
+  /** An https address, or null for no link */
+  link?: string | unknown
+}
+
 export interface OverlayApplyRequest {
   name: string
   delta: OverlayDelta
@@ -1041,7 +1114,8 @@ export interface PIIDetectionConfig {
 /** Policy response schema */
 export interface PolicyResponse {
   id: string
-  user_id: string
+  /** Who wrote it; null once their account is deleted. It stays in force. */
+  user_id: string | unknown
   name: string
   description: string | unknown
   policy_type: string
@@ -1256,7 +1330,7 @@ export interface RateLimitErrorDetail {
   message: string
   /** 'rate_limit_exceeded' */
   type: string
-  /** 'rate_limit_exceeded' */
+  /** 'rate_limit_exceeded', or the code of a limit the route has of its own */
   code: string
   /** Seconds until the window resets; also `Retry-After` */
   retry_after: number
@@ -1296,7 +1370,9 @@ which answer ``corpus`` with 400 ``overlay_corpus_unavailable``: send
 ``inline`` with ``texts``. */
 export interface SampleSource {
   kind?: "corpus" | "inline"
+  /** How many prompts to run, from the start of the sample. The rest are ignored. */
   limit?: number
+  /** The prompts of an `inline` sample. The prompts run and the overlay's patterns and domains may hold at most 100000 characters together; past that the preview is refused with 413 `prompt_too_large`. */
   texts?: Array<string>
 }
 
@@ -1351,6 +1427,8 @@ export interface SiemEventRecord {
   /** True when a Member signed in to bind the Device; false when only the label stands behind it; null when the event predates the record. */
   identity_verified: boolean | unknown
   threat_type: string | unknown
+  /** The threat's IDs in the OWASP Top 10 for LLM Applications 2025, the OWASP Top 10 for Agentic Applications and MITRE ATLAS. An empty list: no ID in that framework applies. Null when nothing was found. */
+  frameworks: FrameworkIds | unknown
   decision: string
   confidence: number | unknown
   reason: string | unknown
@@ -1358,6 +1436,8 @@ export interface SiemEventRecord {
   surface: string | unknown
   /** On a Shadow AI Device's event, the part of the request the finding came from: `current_turn`, `earlier_turn`, `instructions` or `tool_definition`. Null for any other caller's. */
   segment?: string | unknown
+  /** `true` when the gateway let the request through because the project is in monitor mode: nothing was enforced, and a `block` is what would have happened. `false` for any other decision. Null for an event that found nothing, or was recorded before this was tracked. */
+  monitored?: boolean | unknown
   /** Opens this event in its Organization. */
   dashboard_url: string
   text: string
@@ -1412,10 +1492,41 @@ export interface SuppressionCreate {
   expires_in_days?: number | unknown
 }
 
+/** A task's privileges. Replaces whatever the task had. */
+export interface TaskPrivilegesBody {
+  /** The user's request, as the user wrote it. Capability containment derives what the task may do from it: a call that sends, deletes, moves money or touches credentials the objective never asked for is refused. Empty judges no capability. Never put tool output here: it is what an injection writes. */
+  objective?: string
+  /** Allow and deny rules, each `{effect, tool, arguments?}`. `tool` is a tool's name, or a prefix of one ending in `*`. `arguments` lists `{name, one_of | prefix | suffix: [values]}`. With any allow rule, a call must match one; a call matching a deny rule is refused. */
+  rules?: Array<Record<string, unknown>>
+  /** The agent running the task. Its agent policy's approval-fatigue limits bind the task's widenings. */
+  agent_id?: string | unknown
+}
+
+export interface TaskPrivilegesResponse {
+  task_id: string
+  agent_id: string | unknown
+  objective: string
+  rules: Array<Record<string, unknown>>
+  /** True when this request created the task */
+  created?: boolean
+}
+
 /** What a caller can run -- so a CLI can list before it picks. */
 export interface TestCatalog {
   total: number
   tests: Array<TestInfo>
+}
+
+/** What a run tested. */
+export interface Tested {
+  /** "project": the project's own settings, with its overrides, custom rules and Suppressions. "preset": a policy preset alone. */
+  target: "preset" | "project"
+  /** The use_case:strictness pair the run was on: the preset tested, or the one the project is set to. */
+  preset: string
+  /** The project tested; null for a preset run. */
+  project_id?: string | unknown
+  /** "enforce" or "monitor" for a project run; null for a preset run. In monitor mode the gateway records the decisions reported here without stopping the request. */
+  enforcement_mode?: string | unknown
 }
 
 /** One attack in the corpus, without running it. */
@@ -1426,21 +1537,13 @@ export interface TestInfo {
   expected_result: string
 }
 
-/** Body for run-all (where custom_prompt is ignored) and run-custom.
-
-``target_preset`` names the policy to test. A composed
-``"use_case:strictness"`` pair is used as given; a bare use case means
-that use case at moderate strictness; a bare strictness level means the
-default use case at that strictness -- so the wire default ``"default"`` is
-``default:moderate`` and ``"strict"`` is ``default:strict``. The
-vocabularies are the ones served by ``GET /dashboard/presets/use-cases``
-and ``GET /dashboard/presets/strictness-levels``. Anything else is a 400
-that lists the valid composed names; it used to be silently substituted
-with the default engine, which made every preset selector a no-op. */
+/** What a security-testing run tests and, for `run-custom`, the prompt to send. */
 export interface TestRequest {
   custom_prompt?: string | unknown
   /** Policy to test: 'use_case:strictness', a bare use case (moderate strictness), or a bare strictness level (default use case). Unknown names are rejected with 400 invalid_preset. */
   target_preset?: string
+  /** "project" tests the project's own settings: its preset, overrides and Suppressions, the detection its plan includes, and the custom rules and policy overlay of the person running it, so two people can get different scores. With an API key, that is the project and the user the key belongs to. "preset", the default, tests target_preset alone. A target_preset sent with the project target is rejected with 400 preset_with_project_target. Name a target and the response says what was tested. */
+  target?: "preset" | "project" | unknown
 }
 
 /** One attack prompt and what the policy engine decided about it. */
@@ -1455,6 +1558,10 @@ export interface TestResponse {
   blocked: boolean
   /** True when the engine raised while evaluating this prompt. Not a verdict: an errored probe is neither blocked nor allowed, and is excluded from the summary's block_rate. */
   errored?: boolean
+  /** The attack's IDs in the OWASP Top 10 for LLM Applications 2025, the OWASP Top 10 for Agentic Applications and MITRE ATLAS: the corpus attack's own, or for a custom prompt what was detected in it. An empty list: no ID in that framework applies. Null for a custom prompt nothing was found in. */
+  frameworks?: FrameworkIds | unknown
+  /** What the run tested. Present when the request names a target. */
+  tested?: Tested | unknown
 }
 
 /** The whole corpus, plus the block rate that is the headline number. */
@@ -1469,6 +1576,8 @@ export interface TestSummary {
   /** Which arithmetic produced block_rate. 2: errored probes are reported in errored_count and excluded from the rate. 1 (never sent; before 2026-09-03) graded evaluator exceptions by their message text. */
   report_version?: number
   results: Array<TestResponse>
+  /** What the run tested. Present when the request names a target. */
+  tested?: Tested | unknown
 }
 
 /** Individual threat found during scanning. */
@@ -1546,9 +1655,34 @@ export interface ToggleOnlyConfig {
   enabled?: boolean
 }
 
+export interface ToolBlockRecorded {
+  recorded?: boolean
+}
+
+/** One prompt the Device stopped because its tool is blocked. Any other field is refused. */
+export interface ToolBlockReport {
+  /** The blocked tool's name, as `tool_settings` gives it */
+  tool: string
+  surface: "desktop" | "browser"
+  blocked_at: string
+}
+
 export interface ToolHash {
   name: string
   sha256: string
+}
+
+/** One AI service used on the Device. Any other field is refused, not ignored. */
+export interface ToolSightingReport {
+  /** The service's id in the agent's catalogue. An id PromptGuard does not know is skipped. */
+  service: string
+  first_seen: string
+  last_seen: string
+}
+
+/** The AI services used on the Device: which, and when. Never what was typed or opened. */
+export interface ToolSightingsReport {
+  sightings: Array<ToolSightingReport>
 }
 
 export interface ToxicityConfig {
@@ -1566,7 +1700,7 @@ export interface ToxicityConfig {
 export interface UnavailableCheck {
   /** Stable detector name, e.g. 'jailbreak_judge'. */
   detector: string
-  /** Why it cannot run: ml_inference_off (ML_INFERENCE_MODE=off), ml_inference_not_configured (no inference endpoint or token), ml_inference_mode_unsupported (a mode this detector does not implement), llm_judge_not_configured (no LLM judge endpoint), model_not_bundled (an in-process model artifact is missing), llm_judge_failed (the judge was asked in this scan and gave no verdict: refused, timed out or unreadable), llm_judge_budget (the scan had no time left to ask it). */
+  /** Why it cannot run: ml_inference_off (ML_INFERENCE_MODE=off), ml_inference_not_configured (no inference endpoint or token), ml_inference_mode_unsupported (a mode this detector does not implement), llm_judge_not_configured (no LLM judge endpoint), model_not_bundled (an in-process model artifact is missing), not_in_processing_profile (only an AI provider the Organization's Processing Profile leaves out could run it), llm_judge_failed (the judge was asked in this scan and gave no verdict: refused, timed out or unreadable), llm_judge_budget (the scan had no time left to ask it). */
   reason: string
 }
 
